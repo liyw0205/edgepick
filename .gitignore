@@ -1,0 +1,31 @@
+# Local development plans must never enter Git or release packages.
+/docs/
+
+# Runtime state and secrets, including nested fixture work directories.
+.cfip/
+.env
+.env.*
+!.env.example
+*.local
+
+# Generated outputs.
+/bin/
+/build/
+/dist/
+/web/dist/
+/node_modules/
+/web/node_modules/
+/test-results/
+/playwright-report/
+/coverage/
+*.test
+*.prof
+coverage.out
+
+# Editors and operating systems.
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.swp
+*.tmp
