@@ -1,0 +1,101 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefix web
+      - run: npm --prefix web run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: embedded-web
+          path: web/dist/
+          if-no-files-found: error
+
+  cross-build:
+    needs: web
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - linux-amd64
+          - linux-arm64
+          - linux-armv7
+          - android-arm64-termux
+          - windows-amd64
+          - windows-arm64
+          - darwin-amd64
+          - darwin-arm64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --prefix web --omit=dev
+      - uses: actions/download-artifact@v4
+        with:
+          name: embedded-web
+          path: web/dist
+      - run: go run ./scripts/package --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: edgepick-${{ matrix.target }}
+          path: |
+            dist/edgepick-${{ matrix.target }}.zip
+            dist/edgepick-${{ matrix.target }}.zip.sha256
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: cross-build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: edgepick-*
+          path: dist
+          merge-multiple: true
+      - name: Publish Release Assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(tr -d '\r\n' < VERSION)"
+          test "$version" = "$GITHUB_REF_NAME"
+          test -s "changes/$version.md"
+          for checksum in dist/*.zip.sha256; do
+            (cd dist && sha256sum -c "$(basename "$checksum")")
+          done
+          (cd dist && sha256sum *.zip > SHA256SUMS)
+          cp scripts/install.sh scripts/install.ps1 dist/
+          release_flags=()
+          if [[ "$version" == *-* ]]; then release_flags+=(--prerelease); fi
+          gh release create "$version" dist/*.zip dist/SHA256SUMS dist/install.sh dist/install.ps1 \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "$version" \
+            --notes-file "changes/$version.md" "${release_flags[@]}"

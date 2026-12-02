@@ -2,7 +2,7 @@
 
 Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
-当前为 **v0.1.0-rc.5 候选版本**。版本资产和校验文件由通过检查的 tag 工作流生成，见 [Releases](https://github.com/liyw0205/edgepick/releases)。预发布需明确指定版本。
+当前为 **v0.1.0-rc.5 候选版本**。版本资产和校验文件由 tag 工作流打包发布，见 [Releases](https://github.com/liyw0205/edgepick/releases)。预发布需明确指定版本。
 
 - Go 单文件程序，内嵌响应式 Web 管理界面，同时提供彩色终端菜单。
 - 默认端口 **19199**，可配置；运行数据保存在工作目录的 `.cfip/`。
@@ -72,7 +72,9 @@ go run ./cmd/edgepick serve
 
 可用终端命令：`serve`、`start`、`stop`、`restart`、`status`、`optimize`、`results`、`subscriptions`、`schedule`、`update`、`config` 和 `auth reset`。具体参数见 `edgepick help`。
 
-固定版本配置校验覆盖 Mihomo 1.19.34 和 sing-box 1.14.7。CI 包含 Chromium/WebKit、Linux/Windows/macOS 原生冒烟及更新回滚；Termux 已在 Android arm64 实际运行。Linux ARM、Windows arm64、root/Magisk/KernelSU 尚需对应设备验证，未验证的 APP 不能宣称导入成功。WS Upgrade 校验不是 UUID 的完整 VLESS 握手；项目不提供 HOST、UUID 或可用节点。二进制当前未签名/公证。
+GitHub Actions 仅负责构建、八个平台打包和发行：推送 `v*` 标签会发布 Release，也可手动触发打包。所有测试在本地按开发环境执行，普通提交和 PR 不运行工作流。Go 测试、前端类型检查、Playwright、客户端配置校验及安装/更新冒烟脚本均保留在仓库；前端测试可运行 `npm --prefix web run test:e2e`，需先在本地安装可用的 Playwright 浏览器。
+
+固定版本配置校验覆盖 Mihomo 1.19.34 和 sing-box 1.14.7；Termux 已在 Android arm64 实际运行。Linux ARM、Windows arm64、root/Magisk/KernelSU 尚需对应设备验证，未验证的 APP 不能宣称导入成功。WS Upgrade 校验不是 UUID 的完整 VLESS 握手；项目不提供 HOST、UUID 或可用节点。二进制当前未签名/公证。
 
 ## 参考
 
