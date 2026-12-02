@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { Activity, ArrowRight, CalendarClock, Check, Database, Eye, EyeOff, Globe, KeyRound, LayoutDashboard, Link, LogOut, Menu, RefreshCw, Save, Settings, ShieldCheck, X, Zap } from '@lucide/vue'
+import { Activity, ArrowRight, CalendarClock, Database, Eye, EyeOff, Globe, KeyRound, LayoutDashboard, Link, LogOut, Menu, RefreshCw, Save, Settings, ShieldCheck, X, Zap } from '@lucide/vue'
 import { api, setCSRF } from './api'
+import { notify, reportError, dismissToast } from './feedback'
+import ToastHost from './components/ToastHost.vue'
 import Optimize from './components/Optimize.vue'
 import Results from './components/Results.vue'
 import Sources from './components/Sources.vue'
@@ -12,8 +14,6 @@ import Update from './components/Update.vue'
 const state = ref<'loading'|'setup'|'login'|'ready'>('loading')
 const page = ref('overview')
 const mobileNav = ref(false)
-const error = ref('')
-const notice = ref('')
 const busy = ref(false)
 const showToken = ref(false)
 const auth = reactive({ token: '', tokenConfirm: '' })
@@ -34,11 +34,11 @@ function restorePage(){const path=location.pathname.slice(1);if(nav.some(item=>i
 watch(page,value=>{if(state.value==='ready'&&location.pathname!=='/'+value){const url=new URL(location.href);url.pathname='/'+value;history.pushState(null,'',url)}})
 
 async function action(fn:()=>Promise<void>) {
-  busy.value=true; error.value=''; notice.value=''
-  try { await fn() } catch(e) { error.value=e instanceof Error?e.message:String(e) } finally {busy.value=false}
+  busy.value=true
+  try { await fn() } catch(e) { reportError(e) } finally {busy.value=false}
 }
 async function refresh() { const [s,c,j]=await Promise.all([api('status'),api('config'),api('jobs')]);status.value=s;config.value=c;jobs.value=j.items }
-async function refreshOverview(){try{overview.value=await api('overview')}catch(e){error.value=String(e)}}
+async function refreshOverview(){try{overview.value=await api('overview')}catch(e){reportError(e)}}
 watch([state,jobRevision,page],()=>{if(state.value==='ready'&&page.value==='overview')refreshOverview()})
 watch(state,value=>{events?.close();if(value==='ready'){events=new EventSource('/api/events');events.addEventListener('snapshot',e=>{jobs.value=JSON.parse((e as MessageEvent).data).jobs})}})
 onUnmounted(()=>{events?.close();window.removeEventListener('popstate',restorePage)})
@@ -48,7 +48,7 @@ async function initialize() {
     if(authState.setupRequired) {state.value='setup';return}
     try { const session=await api('auth/session');setCSRF(session.csrf);await refresh();state.value='ready' }
     catch {state.value='login'}
-  } catch(e) {error.value=String(e);state.value='login'}
+  } catch(e) {reportError(e);state.value='login'}
 }
 async function submitAuth() { await action(async()=>{
   const session=await api(state.value==='setup'?'auth/setup':'auth/login','POST',authPayload())
@@ -60,14 +60,15 @@ async function saveConfig() {await action(async()=>{
   const payload=JSON.parse(JSON.stringify(config.value));delete payload.uuidConfigured
   if(uuid.value || clearUUID.value) payload.edgetunnel.uuid=uuid.value
   const result=await api('config','PATCH',payload);config.value=result.config;uuid.value='';clearUUID.value=false
-  notice.value=result.restartRequired?'配置已保存，监听地址将在重启后生效。':'配置已保存'
+  notify(result.restartRequired?'配置已保存，监听地址将在重启后生效。':'配置已保存')
 })}
 async function logout() {await action(async()=>{await api('auth/logout','POST');setCSRF('');state.value='login';config.value=null})}
-async function changeToken() {await action(async()=>{await api('auth/token','PUT',tokenChange);Object.assign(tokenChange,{oldToken:'',newToken:'',newTokenConfirm:''});setCSRF('');state.value='login';notice.value='Token 已修改，请重新登录'})}
+async function changeToken() {await action(async()=>{await api('auth/token','PUT',tokenChange);Object.assign(tokenChange,{oldToken:'',newToken:'',newTokenConfirm:''});setCSRF('');state.value='login';notify('Token 已修改，请重新登录')})}
 onMounted(()=>{restorePage();window.addEventListener('popstate',restorePage);initialize();window.addEventListener('edgepick-unauthorized',()=>{state.value='login';setCSRF('')})})
 </script>
 
 <template>
+  <ToastHost/>
   <a class="skip" href="#main">跳到内容</a>
   <main v-if="state!=='ready'" id="main" class="auth-page">
     <section class="auth-form" aria-labelledby="auth-title">
@@ -80,7 +81,6 @@ onMounted(()=>{restorePage();window.addEventListener('popstate',restorePage);ini
           <label>Token<span class="input-action"><input v-model="auth.token" :type="showToken?'text':'password'" required v-bind="state==='setup' ? newTokenAttrs : {}" :placeholder="state==='setup' ? '至少 8 个字符' : undefined" :autocomplete="state==='setup'?'new-password':'current-password'" aria-label="Token" /><button class="icon-button" type="button" :title="showToken?'隐藏 Token':'显示 Token'" @click="showToken=!showToken"><EyeOff v-if="showToken" :size="18"/><Eye v-else :size="18"/></button></span></label>
           <label v-if="state==='setup'">确认 Token<input v-model="auth.tokenConfirm" :type="showToken?'text':'password'" required v-bind="newTokenAttrs" autocomplete="new-password" aria-label="确认 Token" /></label>
           <button v-if="state==='setup'" type="button" class="quiet" @click="generateToken"><RefreshCw :size="16"/>生成随机 Token</button>
-          <p v-if="error" role="alert" class="error">{{error}}</p><p v-if="notice" role="status" class="notice">{{notice}}</p>
           <button class="primary" type="submit" :disabled="busy">{{busy?'正在处理':state==='setup'?'保存并进入':'登录'}}<ArrowRight :size="18"/></button>
         </form>
       </template>
@@ -92,14 +92,13 @@ onMounted(()=>{restorePage();window.addEventListener('popstate',restorePage);ini
     <div v-if="mobileNav" class="nav-scrim" @click="mobileNav=false"></div>
     <aside :class="['sidebar',{open:mobileNav}]">
       <div class="brand"><span class="brand-mark"><Activity :size="24"/></span><strong>EdgePick</strong><button class="icon-button mobile-only" title="关闭导航" @click="mobileNav=false"><X :size="20"/></button></div>
-      <nav aria-label="主导航"><button v-for="item in nav" :key="item.id" :class="{selected:page===item.id}" :aria-current="page===item.id?'page':undefined" @click="page=item.id;mobileNav=false;error='';notice=''"><component :is="item.icon" :size="19"/>{{item.name}}</button></nav>
+      <nav aria-label="主导航"><button v-for="item in nav" :key="item.id" :class="{selected:page===item.id}" :aria-current="page===item.id?'page':undefined" @click="page=item.id;mobileNav=false;dismissToast()"><component :is="item.icon" :size="19"/>{{item.name}}</button></nav>
       <div class="sidebar-bottom"><span class="status-dot"></span>服务运行中<small>{{status.version}}</small><button class="quiet" @click="logout" :disabled="busy"><LogOut :size="17"/>退出登录</button></div>
     </aside>
     <div class="workspace">
       <header class="topbar"><div class="row"><button class="icon-button mobile-only" title="打开导航" @click="mobileNav=true"><Menu :size="22"/></button><span>管理控制台</span></div><div class="row"><span class="port">:{{status.port}}</span><button class="icon-button" title="刷新" :disabled="busy" @click="action(refresh)"><RefreshCw :size="18"/></button></div></header>
       <main id="main" tabindex="-1" class="content">
         <div class="page-heading"><div><p class="eyebrow">EDGEPICK</p><h1>{{title}}</h1></div></div>
-        <p v-if="error" role="alert" class="error">{{error}}</p><p v-if="notice" role="status" class="notice"><Check :size="17"/>{{notice}}</p>
         <template v-if="page==='overview'">
           <div class="summary"><div><span>当前模式</span><strong>{{status.activeProfile==='official'?'官方优选':'中转优选'}}</strong></div><div><span>监听端口</span><strong>{{status.port}}</strong></div><div><span>运行版本</span><strong>{{status.version}}</strong></div></div>
           <section class="section"><div class="section-title"><h2>优选结果</h2><button class="primary" @click="page='optimize'"><Zap :size="17"/>优选 IP</button></div><dl class="details"><div><dt>有效 IP 数</dt><dd>{{overview.resultCount||0}}</dd></div><div><dt>最低 TCP 延迟</dt><dd>{{overview.bestTcpMeanMs===undefined?'尚无结果':overview.bestTcpMeanMs.toFixed(2)+' ms'}}</dd></div><div><dt>最近成功</dt><dd>{{overview.finishedAt?new Date(overview.finishedAt).toLocaleString():'尚无结果'}}</dd></div><div><dt>下次计划</dt><dd>{{overview.nextAt?new Date(overview.nextAt).toLocaleString():'暂无计划'}}</dd></div></dl></section>

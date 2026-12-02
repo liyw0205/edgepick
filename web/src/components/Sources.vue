@@ -1,20 +1,118 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { FileUp, Plus, RefreshCw, Save, Trash2 } from '@lucide/vue'
 import { api } from '../api'
-const props=defineProps<{config:any}>(),emit=defineEmits<{updated:[config:any]}>()
-const error=ref(''),notice=ref(''),busy=ref(false),preview=ref<any>(null)
-const draft=ref({name:'',kind:'relay-json',url:'',content:''})
-async function persist(){const payload=JSON.parse(JSON.stringify(props.config));delete payload.uuidConfigured;const result=await api('config','PATCH',payload);emit('updated',result.config)}
-async function save(){busy.value=true;error.value='';try{await persist();notice.value='来源配置已保存'}catch(e){error.value=String(e)}finally{busy.value=false}}
-async function add(){error.value='';if(!draft.value.name){error.value='请输入来源名称';return}const id='source-'+crypto.getRandomValues(new Uint32Array(1))[0].toString(16);props.config.sources.push({id,...draft.value,enabled:true});props.config.profiles.relay.sourceIds.push(id);try{await persist();draft.value={name:'',kind:'relay-json',url:'',content:''};notice.value='已添加中转来源'}catch(e){props.config.sources.pop();props.config.profiles.relay.sourceIds.pop();error.value=String(e)}}
-async function remove(id:string){const current=JSON.parse(JSON.stringify(props.config));props.config.sources=props.config.sources.filter((s:any)=>s.id!==id);for(const profile of Object.values(props.config.profiles)as any[])profile.sourceIds=profile.sourceIds.filter((v:string)=>v!==id);try{await persist()}catch(e){props.config.sources=current.sources;props.config.profiles=current.profiles;error.value=String(e)}}
-async function check(){try{preview.value=await api('sources/preview','POST',{kind:draft.value.kind,content:draft.value.content,profileId:'relay'})}catch(e){error.value=String(e)}}
-async function refreshSource(id:string){error.value='';try{const result=await api(`sources/${encodeURIComponent(id)}/refresh`,'POST');notice.value=`已拉取 ${result.candidateCount} 个候选${result.warning?`；${result.warning}`:''}`}catch(e){error.value=String(e)}}
-async function upload(event:Event){const file=(event.target as HTMLInputElement).files?.[0];if(!file)return;if(file.size>16*1024*1024){error.value='文件超过 16 MiB';return}draft.value.content=await file.text();draft.value.url=''}
+import { notify, reportError } from '../feedback'
+import EditorDialog from './EditorDialog.vue'
+
+const props = defineProps<{config:any}>(), emit = defineEmits<{updated:[config:any]}>()
+const busy = ref(false), creating = ref(false), preview = ref<any>(null)
+const emptyDraft = () => ({name:'', kind:'relay-json', url:'', content:''})
+const draft = ref(emptyDraft())
+const builtins = ['official-v4', 'official-v6', 'builtin-relay']
+
+function openEditor() {
+  draft.value = emptyDraft()
+  preview.value = null
+  creating.value = true
+}
+watch(() => [draft.value.kind, draft.value.content], () => { preview.value = null })
+
+async function act(fn:()=>Promise<void>) {
+  if (busy.value) return
+  busy.value = true
+  try { await fn() } catch (e) { reportError(e) } finally { busy.value = false }
+}
+function configPayload() {
+  const payload = JSON.parse(JSON.stringify(props.config))
+  delete payload.uuidConfigured
+  return payload
+}
+async function persist(payload:any) {
+  const result = await api('config', 'PATCH', payload)
+  emit('updated', result.config)
+}
+function save() {
+  return act(async () => { await persist(configPayload()); notify('来源配置已保存') })
+}
+function add() {
+  return act(async () => {
+    const id = 'source-' + crypto.getRandomValues(new Uint32Array(1))[0].toString(16)
+    const payload = configPayload()
+    payload.sources.push({id, ...draft.value, enabled:true})
+    payload.profiles.relay.sourceIds.push(id)
+    await persist(payload)
+    creating.value = false
+    notify('已添加中转来源')
+  })
+}
+function remove(id:string) {
+  return act(async () => {
+    const payload = configPayload()
+    payload.sources = payload.sources.filter((source:any) => source.id !== id)
+    for (const profile of Object.values(payload.profiles) as any[]) {
+      profile.sourceIds = profile.sourceIds.filter((sourceId:string) => sourceId !== id)
+    }
+    await persist(payload)
+    notify('来源已删除')
+  })
+}
+function check() {
+  return act(async () => {
+    preview.value = await api('sources/preview', 'POST', {kind:draft.value.kind, content:draft.value.content, profileId:'relay'})
+  })
+}
+function refreshSource(id:string) {
+  return act(async () => {
+    const result = await api(`sources/${encodeURIComponent(id)}/refresh`, 'POST')
+    notify(`已拉取 ${result.candidateCount} 个候选${result.warning ? '；' + result.warning : ''}`)
+  })
+}
+function upload(event:Event) {
+  const file = (event.target as HTMLInputElement).files?.[0]
+  if (!file) return
+  return act(async () => {
+    if (file.size > 16 * 1024 * 1024) throw new Error('文件超过 16 MiB')
+    draft.value.content = await file.text()
+    draft.value.url = ''
+  })
+}
 </script>
+
 <template>
-  <p v-if="error" class="error" role="alert">{{error}}</p><p v-if="notice" class="notice" role="status">{{notice}}</p>
-  <section class="section"><div class="section-title"><h2>已配置来源</h2><button :disabled="busy" @click="save"><Save :size="17"/>保存</button></div><article v-for="source in config.sources" :key="source.id" class="source-row"><label class="check"><input v-model="source.enabled" type="checkbox"/>{{source.name}}</label><span class="muted">{{source.kind}}</span><p v-if="['official-v4','official-v6','builtin-relay'].includes(source.id)" class="mono">{{source.url}}</p><label v-else class="source-url">来源 URL<input v-model="source.url" type="url" placeholder="留空表示使用内置文本"/></label><span class="row source-tools"><button class="icon-button" :title="`刷新 ${source.name}`" @click="refreshSource(source.id)"><RefreshCw :size="17"/></button><button v-if="!['official-v4','official-v6','builtin-relay'].includes(source.id)" class="icon-button" title="删除来源" @click="remove(source.id)"><Trash2 :size="17"/></button></span></article></section>
-  <form @submit.prevent="add"><section class="section"><h2>添加中转来源</h2><div class="form-grid"><label>名称<input v-model="draft.name" required maxlength="128"/></label><label>格式<select v-model="draft.kind"><option value="relay-json">中转 JSON</option><option value="text">IP 文本</option><option value="csv">CSV</option></select></label><label class="wide">URL<input v-model="draft.url" type="url" placeholder="https://example.com/ips.json"/></label><label class="wide">文本内容<textarea v-model="draft.content" rows="6" spellcheck="false"></textarea></label></div><div class="row source-actions"><label class="upload"><FileUp :size="17"/>选择文件<input type="file" accept=".json,.txt,.csv" @change="upload"/></label><button type="button" :disabled="!draft.content" @click="check">解析预览</button></div><p v-if="preview" class="notice">匹配 {{preview.total}} 个端点，忽略 {{preview.preview.diagnostics.length}} 行</p><div class="form-actions"><button class="primary" :disabled="busy"><Plus :size="18"/>添加来源</button></div></section></form>
+  <section class="section">
+    <div class="section-title">
+      <h2>已配置来源</h2>
+      <div class="row tools">
+        <button :disabled="busy" @click="save"><Save :size="17"/>保存</button>
+        <button class="primary" :disabled="busy" @click="openEditor"><Plus :size="17"/>添加来源</button>
+      </div>
+    </div>
+    <article v-for="source in config.sources" :key="source.id" class="source-row">
+      <label class="check"><input v-model="source.enabled" type="checkbox" :disabled="busy"/>{{source.name}}</label>
+      <span class="muted">{{source.kind}}</span>
+      <p v-if="builtins.includes(source.id)" class="mono">{{source.url}}</p>
+      <label v-else class="source-url">来源 URL<input v-model="source.url" type="url" :disabled="busy" placeholder="留空表示使用内置文本"/></label>
+      <span class="row source-tools">
+        <button class="icon-button" :title="`刷新 ${source.name}`" :disabled="busy" @click="refreshSource(source.id)"><RefreshCw :size="17"/></button>
+        <button v-if="!builtins.includes(source.id)" class="icon-button danger" title="删除来源" :disabled="busy" @click="remove(source.id)"><Trash2 :size="17"/></button>
+      </span>
+    </article>
+  </section>
+  <EditorDialog v-if="creating" title="添加中转来源" :busy="busy" @close="creating=false">
+    <form @submit.prevent="add"><fieldset :disabled="busy">
+      <div class="form-grid">
+        <label>名称<input v-model="draft.name" required maxlength="128"/></label>
+        <label>格式<select v-model="draft.kind"><option value="relay-json">中转 JSON</option><option value="text">IP 文本</option><option value="csv">CSV</option></select></label>
+        <label class="wide">URL<input v-model="draft.url" type="url" placeholder="https://example.com/ips.json"/></label>
+        <label class="wide">文本内容<textarea v-model="draft.content" rows="5" spellcheck="false"></textarea></label>
+      </div>
+      <div class="row source-actions">
+        <label class="upload"><FileUp :size="17"/>选择文件<input type="file" accept=".json,.txt,.csv" @change="upload"/></label>
+        <button type="button" :disabled="!draft.content" @click="check">解析预览</button>
+      </div>
+      <p v-if="preview" class="notice">匹配 {{preview.total}} 个端点，忽略 {{preview.preview.diagnostics.length}} 行</p>
+      <div class="form-actions"><button class="primary"><Plus :size="18"/>添加来源</button></div>
+    </fieldset></form>
+  </EditorDialog>
 </template>

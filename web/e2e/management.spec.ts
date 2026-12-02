@@ -63,7 +63,20 @@ for (const width of [320, 390, 768, 900, 1024, 1440]) {
       await page.getByRole('button', { name }).click()
       if (width < 1024) await expect(page.locator('.sidebar')).not.toBeInViewport()
       await expect(page.locator('.page-heading h1')).toHaveText(name)
-      if (view === 'subscriptions') await expect(page.getByLabel('订阅名称', { exact: true })).toHaveValue('EdgePick official')
+      if (view === 'subscriptions') {
+        await page.getByRole('button', {name:'编辑配置'}).click()
+        const dialog = page.getByRole('dialog', {name:'编辑订阅配置'})
+        await expect(dialog.getByLabel('订阅名称')).toHaveValue('EdgePick official')
+        await dialog.getByLabel('订阅名称').fill('未保存的修改')
+        await page.keyboard.press('Escape')
+        await expect(dialog).toHaveCount(0)
+        await expect(page.getByRole('combobox', {name:'订阅', exact:true}).locator('option:checked')).toHaveText('EdgePick official')
+      }
+      if (view === 'optimize') {
+        await expect(page.getByLabel('并发数')).toBeHidden()
+        await page.locator('summary').filter({hasText:'延迟测试'}).click()
+        await expect(page.getByLabel('并发数')).toBeVisible()
+      }
       if (view === 'schedules') await expect(page.getByText('暂无计划任务')).toBeVisible()
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
       expect(overflow, `${view} overflows at ${width}px`).toBe(false)
@@ -71,3 +84,47 @@ for (const width of [320, 390, 768, 900, 1024, 1440]) {
     }
   })
 }
+
+test('source editor keeps failures visible and success follows the viewport', async ({page}, testInfo) => {
+  await page.setViewportSize({width: 390, height: 460})
+  const sources = Array.from({length: 14}, (_, i) => ({
+    id: 'fixture-' + i, name: '中转来源 ' + i, kind: 'text', url: '', enabled: true
+  }))
+  let failSave = true
+  await page.route('**/api/config', async route => {
+    if (route.request().method() !== 'PATCH') return route.fulfill({json: {...config, sources}})
+    if (failSave) {
+      failSave = false
+      return route.fulfill({status: 409, json: {error: {message: '保存失败，请重试'}}})
+    }
+    return route.fulfill({json: {config: route.request().postDataJSON()}})
+  })
+  await page.route('**/api/sources/*/refresh', route => route.fulfill({json:{candidateCount: 7}}))
+  await page.goto('/sources')
+  await page.getByLabel('Token', {exact:true}).fill('fixture8')
+  await page.getByLabel('确认 Token').fill('fixture8')
+  await page.getByRole('button', {name:'保存并进入'}).click()
+
+  const opener = page.getByRole('button', {name:'添加来源', exact:true})
+  await expect(opener).toBeVisible()
+  const height = await page.evaluate(() => document.documentElement.scrollHeight)
+  await opener.click()
+  const dialog = page.getByRole('dialog', {name:'添加中转来源'})
+  expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(height)
+  await dialog.getByLabel('名称').fill('来源草稿')
+  await dialog.getByRole('button', {name:'添加来源'}).click()
+  await expect(dialog.getByRole('alert')).toHaveText('保存失败，请重试')
+  await expect(dialog.getByRole('alert')).toBeInViewport({ratio:1})
+  await expect(dialog.getByLabel('名称')).toHaveValue('来源草稿')
+  await page.screenshot({path:testInfo.outputPath('source-dialog-error.png')})
+  await dialog.getByRole('button', {name:'添加来源'}).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('status')).toHaveText('已添加中转来源')
+
+  await page.getByRole('button', {name:'刷新 来源草稿'}).click()
+  expect(await page.evaluate(() => scrollY)).toBeGreaterThan(100)
+  await expect(page.getByRole('status')).toHaveText('已拉取 7 个候选')
+  await expect(page.getByRole('status')).toBeInViewport({ratio:1})
+  await page.getByRole('button', {name:'关闭提示'}).click()
+  await expect(page.getByRole('status')).toHaveCount(0)
+})

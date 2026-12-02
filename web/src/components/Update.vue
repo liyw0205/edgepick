@@ -2,8 +2,9 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Download, RefreshCw } from '@lucide/vue'
 import { api } from '../api'
+import { reportError } from '../feedback'
 const props = defineProps<{ config: any; currentVersion: string }>()
-const info = ref<any>(null), state = ref<any>({}), error = ref(''), busy = ref(false), reconnecting = ref(false), tag = ref('')
+const info = ref<any>(null), state = ref<any>({}), busy = ref(false), reconnecting = ref(false), tag = ref('')
 const active = computed(() => ['downloading', 'verifying', 'restarting', 'rollback'].includes(state.value.phase))
 const phases: Record<string, string> = { downloading: '下载中', verifying: '校验中', restarting: '正在重启服务', rollback: '正在恢复旧版本', succeeded: '更新成功', failed: '更新失败', rolled_back: '已恢复旧版本', interrupted: '更新中断' }
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -13,21 +14,20 @@ async function poll() {
   if (!stopped) timer = setTimeout(poll, active.value || reconnecting.value ? 1500 : 5000)
 }
 async function check() {
-  busy.value = true; error.value = ''
+  busy.value = true
   try { info.value = await api(`update?version=${encodeURIComponent(tag.value)}`); state.value = info.value.state }
-  catch (e) { error.value = String(e) } finally { busy.value = false }
+  catch (e) { reportError(e) } finally { busy.value = false }
 }
 async function install() {
   if (!info.value?.installable || !confirm(`安装 ${info.value.latest} 并重启服务？`)) return
-  busy.value = true; error.value = ''
+  busy.value = true
   try { state.value = await api('update/install', 'POST', { version: info.value.latest, configRevision: props.config.revision }); info.value = null }
-  catch (e) { error.value = String(e) } finally { busy.value = false }
+  catch (e) { reportError(e) } finally { busy.value = false }
 }
 onMounted(poll)
 onUnmounted(() => { stopped = true; clearTimeout(timer) })
 </script>
 <template>
-  <p v-if="error" class="error" role="alert">{{ error }}</p>
   <p v-if="reconnecting" class="notice" role="status">正在重新连接服务</p>
   <section class="section">
     <h2>版本检查</h2>
