@@ -100,8 +100,12 @@ func (s *Server) sameOrigin(r *http.Request) bool {
 		return true
 	}
 	u, err := url.Parse(origin)
-	if err != nil || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
 		return false
+	}
+	// Browsers compute Fetch Metadata before a reverse proxy rewrites the host or terminates TLS.
+	if r.Header.Get("Sec-Fetch-Site") == "same-origin" {
+		return true
 	}
 	scheme := "http"
 	if r.TLS != nil {
@@ -165,7 +169,13 @@ func (s *Server) authResponse(w http.ResponseWriter, r *http.Request, key string
 		fail(w, status, "authentication", err.Error())
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: "edgepick_session", Value: key, Path: "/api/", Expires: session.Expires, MaxAge: 86400, HttpOnly: true, Secure: r.TLS != nil || strings.HasPrefix(s.App.Config().Server.PublicBaseURL, "https://"), SameSite: http.SameSiteStrictMode})
+	// The write middleware has already validated the browser's Origin.
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		origin = s.App.Config().Server.PublicBaseURL
+	}
+	secure := r.TLS != nil || strings.HasPrefix(origin, "https://")
+	http.SetCookie(w, &http.Cookie{Name: "edgepick_session", Value: key, Path: "/api/", Expires: session.Expires, MaxAge: 86400, HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode})
 	respond(w, 200, map[string]any{"csrf": session.CSRF, "expires": session.Expires})
 }
 func (s *Server) setup(w http.ResponseWriter, r *http.Request) {

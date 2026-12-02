@@ -132,11 +132,7 @@ func (s *Server) subscriptionAPI(w http.ResponseWriter, r *http.Request) bool {
 		if !decode(w, r, &body) {
 			return true
 		}
-		base := s.App.Config().Server.PublicBaseURL
-		if base == "" {
-			base = body.BaseURL
-		}
-		links, err := s.App.Subscriptions.Links(id, base)
+		links, err := s.App.Subscriptions.Links(id, body.BaseURL)
 		if err != nil {
 			fail(w, 422, "links", err.Error())
 		} else {

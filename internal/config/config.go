@@ -15,9 +15,10 @@ import (
 )
 
 type Server struct {
-	Bind          string `json:"bind"`
-	Port          int    `json:"port"`
-	PublicBaseURL string `json:"publicBaseUrl"`
+	Bind string `json:"bind"`
+	Port int    `json:"port"`
+	// Older deployments may use this origin to authenticate behind a reverse proxy.
+	PublicBaseURL string `json:"publicBaseUrl,omitempty"`
 }
 type Edgetunnel struct {
 	Host       string `json:"host"`

@@ -198,3 +198,57 @@ func TestSubscriptionProtocolRoutes(t *testing.T) {
 		t.Fatal("VLESS Base64 IPv6 export invalid")
 	}
 }
+
+func TestSubscriptionLinksFollowCurrentBrowserOrigin(t *testing.T) {
+	a, err := app.Open(t.TempDir(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	_, _, err = a.PatchConfig(map[string]any{"revision": float64(1), "server": map[string]any{"publicBaseUrl": "https://old.example"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(a, nil)
+	key, session, err := a.Auth.Setup("fixture8", "fixture8", "peer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, origin := range []string{"http://192.0.2.1", "http://192.0.2.1:19199", "http://[2001:db8::1]:19200", "https://panel.example", "https://panel.example:8443"} {
+		t.Run(origin, func(t *testing.T) {
+			body, _ := json.Marshal(map[string]string{"baseUrl": origin})
+			r := httptest.NewRequest("POST", origin+"/api/subscriptions/official/links", bytes.NewReader(body))
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("Origin", origin)
+			if r.TLS != nil {
+				// Simulate a TLS terminator that also rewrites Host.
+				r.TLS = nil
+				r.Host = "internal:19199"
+				r.Header.Set("Sec-Fetch-Site", "same-origin")
+			}
+			r.AddCookie(&http.Cookie{Name: "edgepick_session", Value: key})
+			r.Header.Set("X-CSRF-Token", session.CSRF)
+			w := httptest.NewRecorder()
+			s.ServeHTTP(w, r)
+			var result struct{ Links map[string]string }
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil {
+				t.Fatalf("links response: %d", w.Code)
+			}
+			for _, format := range []string{"sub", "v2ray", "vless", "clash", "singbox"} {
+				u, err := url.Parse(result.Links[format])
+				if err != nil || u.Scheme+"://"+u.Host != origin || u.Path != "/"+format || u.Query().Get("token") == "" {
+					t.Errorf("%s link did not use the current origin", format)
+				}
+			}
+			w = httptest.NewRecorder()
+			s.authResponse(w, r, key, session, nil)
+			if w.Result().Cookies()[0].Secure != strings.HasPrefix(origin, "https://") {
+				t.Fatal("cookie did not follow the current scheme")
+			}
+			r.Header.Set("Sec-Fetch-Site", "cross-site")
+			if s.sameOrigin(r) {
+				t.Fatal("cross-site write accepted")
+			}
+		})
+	}
+}

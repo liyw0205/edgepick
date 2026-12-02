@@ -2,7 +2,7 @@
 
 Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
-当前为 **v0.1.0-rc.2 候选版本**。版本资产和校验文件由通过检查的 tag 工作流生成，见 [Releases](https://github.com/liyw0205/edgepick/releases)。预发布需明确指定版本。
+当前为 **v0.1.0-rc.3 候选版本**。版本资产和校验文件由通过检查的 tag 工作流生成，见 [Releases](https://github.com/liyw0205/edgepick/releases)。预发布需明确指定版本。
 
 - Go 单文件程序，内嵌响应式 Web 管理界面，同时提供彩色终端菜单。
 - 默认端口 **19199**，可配置；运行数据保存在工作目录的 `.cfip/`。
@@ -18,7 +18,7 @@ Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.sh -o edgepick-install.sh
-sh edgepick-install.sh --version v0.1.0-rc.2 --start
+sh edgepick-install.sh --version v0.1.0-rc.3 --start
 ./bin/edgepick
 ```
 
@@ -26,7 +26,7 @@ Windows PowerShell：
 
 ```powershell
 Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.ps1 -OutFile edgepick-install.ps1
-./edgepick-install.ps1 -Version v0.1.0-rc.2 -Start
+./edgepick-install.ps1 -Version v0.1.0-rc.3 -Start
 ./bin/edgepick.exe
 ```
 
@@ -44,13 +44,17 @@ Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scrip
 ./bin/edgepick optimize --profile official --publish
 ./bin/edgepick optimize --profile relay
 ./bin/edgepick subscriptions generate official
-./bin/edgepick subscriptions urls official --base-url http://设备IP:19199
+./bin/edgepick subscriptions urls official
 ./bin/edgepick update check
-./bin/edgepick update install --version v0.1.0-rc.2
+./bin/edgepick update install --version v0.1.0-rc.3
 ./bin/edgepick stop
 ```
 
 无参数在终端进入菜单。网页可管理来源、端口、定时计划、订阅、Token 和更新。`update` 默认查稳定版；指定版本可检查预发布，仅安装比当前版本新的版本。运行中的服务请使用更新器，重新运行安装器会要求先停止服务。默认不安装系统启动项，Linux/Termux/Windows/macOS 的持久运行需按实际环境配置，并保留相同的绝对数据目录。
+
+网页版按当前页面的协议、IP 或域名及端口生成订阅链接，复制、二维码和客户端导入使用同一地址。终端默认使用本机服务地址，也可以用 `--base-url` 指定其他设备能访问的地址。
+
+节点的 TLS 服务器名称（SNI）默认取 edgetunnel HOST。连接优选 IP 时，客户端用该域名进行 TLS 握手并验证证书。需要单独指定域名时，可展开设置页的“高级 TLS 设置”。
 
 `/sub?token=订阅密钥` 按客户端 UA 选择格式，也可显式 `format=clash|singbox|v2ray|vless`。普通旧版 Clash 不支持 VLESS，请使用 Mihomo/Clash Meta。所有格式在本机生成，不调用第三方订阅转换服务。
 

@@ -3,8 +3,7 @@
   "revision": 1,
   "server": {
     "bind": "0.0.0.0",
-    "port": 19199,
-    "publicBaseUrl": ""
+    "port": 19199
   },
   "edgetunnel": {
     "host": "",

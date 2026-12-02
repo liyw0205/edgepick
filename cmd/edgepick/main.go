@@ -286,9 +286,7 @@ func menu(dir string, noColor bool) error {
 			case "9":
 				args = []string{"subscriptions", "generate", p}
 			case "10":
-				fmt.Print("访问地址 (http://设备IP:19199): ")
-				v, _ := reader.ReadString('\n')
-				args = []string{"subscriptions", "urls", p, "--base-url", strings.TrimSpace(v)}
+				args = []string{"subscriptions", "urls", p}
 			}
 			actionErr = operation(dir, args)
 		case "11":

@@ -26,6 +26,8 @@ test('real backend: setup, both optimizations, subscriptions and schedules', asy
       await expect(page.locator('.page-heading h1')).toHaveText(name)
     }
     await navigate('设置')
+    await expect(page.getByLabel('对外访问地址')).toHaveCount(0)
+    await expect(page.getByLabel('服务器名称 (SNI)')).toBeHidden()
     await page.getByLabel('HOST', {exact:true}).fill('example.com')
     await page.getByLabel('UUID', {exact:true}).fill('12345678-1234-4234-8234-123456789abc')
     await page.getByRole('button', {name:'保存配置',exact:true}).click()
@@ -42,13 +44,19 @@ test('real backend: setup, both optimizations, subscriptions and schedules', asy
     await page.evaluate(()=>window.scrollTo(0,0))
     await page.screenshot({path:testInfo.outputPath('results.png'),fullPage:true,animations:'disabled'})
     await navigate('订阅管理')
+    await expect(page.getByLabel('对外访问地址')).toHaveCount(0)
+    const linkResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/api/subscriptions/official/links')
     await page.getByRole('button', {name:'获取链接'}).click()
     await expect(page.getByText('自动识别 /sub',{exact:true})).toBeVisible()
-    // Read via the same browser session and verify all public subscription formats.
-    const links = await page.evaluate(async () => {
-      const csrf = (await (await fetch('/api/auth/session')).json()).csrf
-      return (await (await fetch('/api/subscriptions/official/links',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({baseUrl:location.origin})})).json()).links
-    })
+    const { links } = await (await linkResponse).json()
+    for (const [format,link] of Object.entries(links)) {
+      const url = new URL(link as string)
+      expect(url.origin).toBe(new URL(fixture.url).origin)
+      expect(url.pathname).toBe('/'+format)
+    }
+    await page.getByTitle('自动识别 /sub 二维码').click()
+    await expect(page.getByLabel('URL', {exact:true})).toHaveValue(links.sub)
+    await page.getByTitle('关闭', {exact:true}).click()
     for (const format of ['v2ray','clash','singbox','vless']) {
       const response = await request.get(links[format]); expect(response.status()).toBe(200)
       const body = await response.text(); expect(body.length).toBeGreaterThan(50)
