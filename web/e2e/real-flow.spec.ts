@@ -33,7 +33,6 @@ test('real backend: setup, both optimizations, subscriptions and schedules', asy
     await page.getByRole('button', {name:'保存配置',exact:true}).click()
     await expect(page.getByRole('status')).toContainText('配置已保存')
     await navigate('优选任务')
-    await page.getByLabel('优选完成后发布订阅').check()
     await page.getByRole('button', {name:'开始优选'}).click()
     await expect(page.locator('.job-row').first()).toContainText('succeeded', {timeout:30_000})
     await page.getByRole('button', {name:'中转优选',exact:true}).click()
@@ -45,8 +44,10 @@ test('real backend: setup, both optimizations, subscriptions and schedules', asy
     await page.screenshot({path:testInfo.outputPath('results.png'),fullPage:true,animations:'disabled'})
     await navigate('订阅管理')
     await expect(page.getByLabel('对外访问地址')).toHaveCount(0)
+    const subscriptions = await (await page.request.get(fixture.url + '/api/subscriptions')).json()
+    expect(subscriptions.items.find((item:any) => item.id === 'official').currentRevision).toBe('')
     const linkResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/api/subscriptions/official/links')
-    await page.getByRole('button', {name:'获取链接'}).click()
+    await page.getByRole('button', {name:'生成并获取链接'}).click()
     await expect(page.getByText('自动识别 /sub',{exact:true})).toBeVisible()
     const { links } = await (await linkResponse).json()
     for (const [format,link] of Object.entries(links)) {
@@ -57,10 +58,20 @@ test('real backend: setup, both optimizations, subscriptions and schedules', asy
     await page.getByTitle('自动识别 /sub 二维码').click()
     await expect(page.getByLabel('URL', {exact:true})).toHaveValue(links.sub)
     await page.getByTitle('关闭', {exact:true}).click()
-    for (const format of ['v2ray','clash','singbox','vless']) {
+    for (const format of ['sub','v2ray','clash','singbox','vless']) {
       const response = await request.get(links[format]); expect(response.status()).toBe(200)
       const body = await response.text(); expect(body.length).toBeGreaterThan(50)
-      if (format==='v2ray') expect(Buffer.from(body,'base64').toString()).toContain('vless://')
+      if (format==='sub'||format==='v2ray') {
+        const uris = Buffer.from(body,'base64').toString().trim().split('\n')
+        expect(uris).toHaveLength(2)
+        for (const uri of uris) {
+          const node = new URL(uri)
+          expect(node.protocol).toBe('vless:')
+          expect(node.username).toBe('12345678-1234-4234-8234-123456789abc')
+          expect(node.searchParams.get('type')).toBe('ws')
+          expect(node.searchParams.get('host')).toBe('example.com')
+        }
+      }
       if (format==='singbox') expect(JSON.parse(body).outbounds.length).toBeGreaterThan(2)
     }
     await page.evaluate(()=>window.scrollTo(0,0))

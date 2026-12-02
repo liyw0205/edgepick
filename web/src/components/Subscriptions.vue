@@ -28,7 +28,18 @@ async function save() {
   })
 }
 async function generate(){await act(async()=>{await api(`subscriptions/${selected.value}/generate`,'POST');await load();notify('已发布新版本订阅')})}
-async function reveal(){await act(async()=>{links.value=(await api(`subscriptions/${selected.value}/links`,'POST',{baseUrl:location.origin})).links})}
+async function reveal() {
+  await act(async () => {
+    let generated = false
+    if (!current().currentRevision) {
+      await api(`subscriptions/${selected.value}/generate`, 'POST')
+      generated = true
+      await load()
+    }
+    links.value = (await api(`subscriptions/${selected.value}/links`, 'POST', {baseUrl:location.origin})).links
+    if (generated) notify(`已生成 ${current().nodeCount} 个节点并获取链接`)
+  })
+}
 async function rotate(){if(!confirm('轮换后旧订阅链接立即失效，继续？'))return;await act(async()=>{await api(`subscriptions/${selected.value}/rotate-key`,'POST');links.value={};await load();notify('订阅密钥已轮换')})}
 async function remove(){if(['official','relay'].includes(selected.value)||!confirm('删除后该订阅密钥立即失效，继续？'))return;await act(async()=>{await api(`subscriptions/${selected.value}`,'DELETE');links.value={};await load();selected.value=items.value[0]?.id||'';notify('订阅已删除')})}
 async function copy(value:string){try{await navigator.clipboard.writeText(value);notify('订阅链接已复制')}catch{dialog.value=value}}
@@ -43,7 +54,7 @@ onMounted(()=>act(load))
       <p class="config-summary">{{current().profileIds.map((id:string)=>id==='official'?'官方结果':'中转结果').join(' + ')}} · {{current().family==='dual'?'双栈':current().family.toUpperCase()}} · {{current().scheme==='all'?'HTTP + HTTPS':current().scheme.toUpperCase()}} · 最多 {{current().nodeLimit}} 个节点</p>
     </section>
     <section class="section"><div class="section-title"><h2>已发布版本</h2><button class="primary" :disabled="busy" @click="generate"><Download :size="17"/>{{busy?'处理中':'从已保存 IP 生成'}}</button></div><dl class="details"><div><dt>节点数</dt><dd>{{current().nodeCount}}</dd></div><div><dt>生成时间</dt><dd>{{current().generatedAt?new Date(current().generatedAt).toLocaleString():'尚未生成'}}</dd></div><div><dt>Revision</dt><dd class="mono">{{current().currentRevision||'—'}}</dd></div></dl></section>
-    <section class="section"><div class="section-title"><h2>订阅地址</h2><div class="row"><button class="quiet danger" :disabled="busy" @click="rotate"><KeyRound :size="17"/>轮换密钥</button><button v-if="!['official','relay'].includes(selected)" class="icon-button danger" title="删除订阅" :disabled="busy" @click="remove"><Trash2 :size="17"/></button></div></div><button :disabled="busy" @click="reveal"><Link :size="17"/>获取链接</button>
+    <section class="section"><div class="section-title"><h2>订阅地址</h2><div class="row"><button class="quiet danger" :disabled="busy" @click="rotate"><KeyRound :size="17"/>轮换密钥</button><button v-if="!['official','relay'].includes(selected)" class="icon-button danger" title="删除订阅" :disabled="busy" @click="remove"><Trash2 :size="17"/></button></div></div><button :disabled="busy" @click="reveal"><Link :size="17"/>{{busy?'处理中':current().currentRevision?'获取链接':'生成并获取链接'}}</button>
       <div v-if="links.sub" class="subscription-links"><article v-for="[format,label] in [['sub','自动识别 /sub'],['v2ray','V2Ray Base64'],['clash','Mihomo YAML'],['singbox','sing-box JSON'],['vless','VLESS URI']]" :key="format" class="link-row"><strong>{{label}}</strong><span class="row"><button class="icon-button" :title="`复制 ${label}`" @click="copy(links[format]!)"><Copy :size="17"/></button><button class="icon-button" :title="`${label} 二维码`" @click="dialog=links[format]!"><QrCode :size="17"/></button></span></article></div>
     </section>
     <section v-if="links.sub" class="section"><h2>客户端</h2><div class="client-grid"><article v-for="client in clients" :key="client.id" class="client-item"><Smartphone v-if="client.platforms.includes('Android')||client.platforms.includes('iOS')" :size="24"/><Laptop v-else :size="24"/><div><h3>{{client.name}}</h3><p class="muted">{{client.platforms.join(' · ')}}</p></div><div class="row"><button v-if="client.scheme" :disabled="busy" @click="importClient(client)"><ArrowUpRight :size="17"/>导入</button><button @click="copy(links[client.format]!)"><Copy :size="17"/>复制链接</button></div></article></div></section>

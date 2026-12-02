@@ -2,7 +2,7 @@
 
 Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
-当前为 **v0.1.0-rc.4 候选版本**。版本资产和校验文件由通过检查的 tag 工作流生成，见 [Releases](https://github.com/liyw0205/edgepick/releases)。预发布需明确指定版本。
+当前为 **v0.1.0-rc.5 候选版本**。版本资产和校验文件由通过检查的 tag 工作流生成，见 [Releases](https://github.com/liyw0205/edgepick/releases)。预发布需明确指定版本。
 
 - Go 单文件程序，内嵌响应式 Web 管理界面，同时提供彩色终端菜单。
 - 默认端口 **19199**，可配置；运行数据保存在工作目录的 `.cfip/`。
@@ -18,7 +18,7 @@ Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.sh -o edgepick-install.sh
-sh edgepick-install.sh --version v0.1.0-rc.4 --start
+sh edgepick-install.sh --version v0.1.0-rc.5 --start
 ./bin/edgepick
 ```
 
@@ -26,7 +26,7 @@ Windows PowerShell：
 
 ```powershell
 Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.ps1 -OutFile edgepick-install.ps1
-./edgepick-install.ps1 -Version v0.1.0-rc.4 -Start
+./edgepick-install.ps1 -Version v0.1.0-rc.5 -Start
 ./bin/edgepick.exe
 ```
 
@@ -46,7 +46,7 @@ Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scrip
 ./bin/edgepick subscriptions generate official
 ./bin/edgepick subscriptions urls official
 ./bin/edgepick update check
-./bin/edgepick update install --version v0.1.0-rc.4
+./bin/edgepick update install --version v0.1.0-rc.5
 ./bin/edgepick stop
 ```
 

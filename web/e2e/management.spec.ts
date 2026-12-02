@@ -128,3 +128,37 @@ test('source editor keeps failures visible and success follows the viewport', as
   await page.getByRole('button', {name:'关闭提示'}).click()
   await expect(page.getByRole('status')).toHaveCount(0)
 })
+
+test('subscription links require successful first publication and preserve later snapshots', async ({page}) => {
+  const item = {id:'official', name:'EdgePick official', profileIds:['official'], family:'dual', scheme:'all', nodeLimit:50, nodeCount:0, currentRevision:''}
+  let attempts = 0, linkRequests = 0
+  const calls:string[] = []
+  await page.route('**/api/subscriptions', route => route.fulfill({json:{items:[item]}}))
+  await page.route('**/api/subscriptions/official/generate', route => {
+    calls.push('generate')
+    if (++attempts === 1) return route.fulfill({status:422, json:{error:{message:'尚无优选结果'}}})
+    item.currentRevision = 'first-publication'
+    item.nodeCount = 2
+    return route.fulfill({json:item})
+  })
+  await page.route('**/api/subscriptions/official/links', route => {
+    calls.push('links')
+    linkRequests++
+    expect(item.currentRevision).not.toBe('')
+    return route.fulfill({json:{links:Object.fromEntries(['sub','v2ray','clash','singbox','vless'].map(f=>[f, 'http://panel.example/'+f+'?token=fixture']))}})
+  })
+  await page.goto('/subscriptions')
+  await page.getByLabel('Token', {exact:true}).fill('fixture8')
+  await page.getByLabel('确认 Token').fill('fixture8')
+  await page.getByRole('button', {name:'保存并进入'}).click()
+  await page.getByRole('button', {name:'生成并获取链接'}).click()
+  await expect(page.getByRole('alert')).toHaveText('尚无优选结果')
+  expect(linkRequests).toBe(0)
+  await expect(page.getByTitle('复制 V2Ray Base64')).toHaveCount(0)
+  await page.getByRole('button', {name:'生成并获取链接'}).click()
+  await expect(page.getByTitle('复制 V2Ray Base64')).toBeVisible()
+  expect(calls).toEqual(['generate','generate','links'])
+  await page.getByRole('button', {name:'获取链接',exact:true}).click()
+  await expect.poll(() => linkRequests).toBe(2)
+  expect(attempts).toBe(2)
+})
