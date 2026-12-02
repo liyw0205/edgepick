@@ -72,7 +72,7 @@ test('real backend: setup, both optimizations, subscriptions and schedules', asy
           expect(node.searchParams.get('type')).toBe('ws')
           expect(node.searchParams.get('host')).toBe('example.com')
           expect(node.hash).toContain(encodeURIComponent('中国香港'))
-          expect(decodeURIComponent(node.hash)).toMatch(/^#official#EdgePick official#中国香港#[^#]+#[\d.]+ms$/)
+          expect(decodeURIComponent(node.hash)).toMatch(/^#EdgePick official#中国香港#official#[^#]+#[\d.]+ms$/)
         }
       }
       if (format==='singbox') expect(JSON.parse(body).outbounds.length).toBeGreaterThan(2)

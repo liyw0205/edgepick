@@ -26,8 +26,8 @@ func run(mihomo, singbox string) error {
 	}
 	defer os.RemoveAll(root)
 	nodes := []subscription.Node{
-		{Name: "official#EdgePick#\u4e2d\u56fd\u9999\u6e2f#192.0.2.1#12.34ms", Address: "192.0.2.1", Port: 443, UUID: "12345678-1234-4234-8234-123456789abc", TLS: true, ServerName: "example.com", Host: "example.com", Path: "/ws?ed=2560&value=%22hello%22"},
-		{Name: "relay#EdgePick#\u65e5\u672c\u4e1c\u4eac#2001:db8::1#20.00ms", Address: "2001:db8::1", Port: 8080, UUID: "12345678-1234-4234-8234-123456789abc", Host: "example.com", Path: "/path"},
+		{Name: "EdgePick#\u4e2d\u56fd\u9999\u6e2f#official#192.0.2.1#12.34ms", Address: "192.0.2.1", Port: 443, UUID: "12345678-1234-4234-8234-123456789abc", TLS: true, ServerName: "example.com", Host: "example.com", Path: "/ws?ed=2560&value=%22hello%22"},
+		{Name: "EdgePick#\u65e5\u672c\u4e1c\u4eac#relay#2001:db8::1#20.00ms", Address: "2001:db8::1", Port: 8080, UUID: "12345678-1234-4234-8234-123456789abc", Host: "example.com", Path: "/path"},
 	}
 	for _, client := range []struct {
 		format, binary, name string

@@ -309,10 +309,20 @@ func menu(dir string, noColor bool) error {
 		case "12":
 			actionErr = updateCommand(dir, []string{"check"})
 			if actionErr == nil {
-				fmt.Print("安装最新稳定版并重启? [y/N]: ")
+				fmt.Print("安装当前通道最新版本并重启? [y/N]: ")
 				line, _ := reader.ReadString('\n')
 				if strings.EqualFold(strings.TrimSpace(line), "y") {
-					actionErr = updateCommand(dir, []string{"install"})
+					fmt.Println("下载源:")
+					if err := updateCommand(dir, []string{"sources"}); err != nil {
+						return err
+					}
+					fmt.Print("下载源 ID (留空直连): ")
+					source, _ := reader.ReadString('\n')
+					source = strings.TrimSpace(source)
+					if source == "" {
+						source = "direct"
+					}
+					actionErr = updateCommand(dir, []string{"install", "--source", source})
 				}
 			}
 		default:

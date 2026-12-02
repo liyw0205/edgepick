@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"net/url"
+	"os"
 	"time"
 
 	"github.com/liyw0205/edgepick/internal/service"
@@ -14,19 +15,35 @@ import (
 
 func updateCommand(dir string, args []string) error {
 	if len(args) == 0 || args[0] == "--help" {
-		fmt.Println("Usage: edgepick update check|install|status [--version TAG]")
+		fmt.Println("Usage: edgepick update check|install|status|sources|test [--version TAG] [--source ID]")
 		return nil
 	}
 	flags := flag.NewFlagSet("update", flag.ContinueOnError)
 	tag := flags.String("version", "", "explicit release tag")
+	source := flags.String("source", "direct", "download source ID (install/test only)")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
-	if args[0] != "check" && args[0] != "install" && args[0] != "status" {
-		return errors.New("usage: update check|install|status [--version TAG]")
+	if args[0] != "check" && args[0] != "install" && args[0] != "status" && args[0] != "sources" && args[0] != "test" {
+		return errors.New("usage: update check|install|status|sources|test [--version TAG] [--source ID]")
+	}
+	if args[0] == "sources" {
+		return json.NewEncoder(os.Stdout).Encode(updater.AvailableSources())
+	}
+	if args[0] == "install" || args[0] == "test" {
+		if _, err := (updater.Settings{Source: *source}).Resolve(); err != nil {
+			return err
+		}
 	}
 	c, err := service.Start(dir)
 	if err != nil {
+		return err
+	}
+	if args[0] == "test" {
+		data, err := c.Request("POST", "/api/update/sources/test", updater.Settings{Source: *source})
+		if err == nil {
+			pretty(data)
+		}
 		return err
 	}
 	if args[0] == "check" || args[0] == "status" {
@@ -50,7 +67,7 @@ func updateCommand(dir string, args []string) error {
 	if err = json.Unmarshal(configData, &cfg); err != nil {
 		return err
 	}
-	data, err := c.Request("POST", "/api/update/install", map[string]any{"version": *tag, "configRevision": cfg.Revision})
+	data, err := c.Request("POST", "/api/update/install", map[string]any{"version": *tag, "configRevision": cfg.Revision, "source": *source})
 	if err != nil {
 		return err
 	}

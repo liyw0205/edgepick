@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/liyw0205/edgepick/internal/store"
 )
@@ -22,17 +23,17 @@ func response(r *http.Request, body string, status int) *http.Response {
 }
 
 func TestSourceSelectionValidation(t *testing.T) {
-	for _, settings := range []Settings{{Source: "missing"}, {Channel: "other"}, {Source: "custom"}, {Source: "custom", CustomPrefix: "http://mirror.example/"}, {Source: "custom", CustomPrefix: "https://user:pass@mirror.example/"}, {Source: "custom", CustomPrefix: "https://mirror.example/{url}/{url}"}, {Source: "custom", CustomPrefix: "https://mirror.example/#x"}} {
+	for _, settings := range []Settings{{Source: "missing"}, {Channel: "other"}, {Source: "custom"}} {
 		if _, err := settings.Resolve(); err == nil {
 			t.Errorf("accepted %+v", settings)
 		}
 	}
-	for _, prefix := range []string{"https://mirror.example", "https://mirror.example/", "https://mirror.example/{url}"} {
-		source, err := (Settings{Source: "custom", CustomPrefix: prefix}).Resolve()
+	for _, option := range AvailableSources() {
+		source, err := (Settings{Source: option.ID}).Resolve()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := source.rewrite("https://github.com/a"); got != "https://mirror.example/https://github.com/a" {
+		if got := source.rewrite("https://github.com/a"); got != option.Prefix+"https://github.com/a" {
 			t.Error(got)
 		}
 	}
@@ -64,44 +65,72 @@ func TestAutomaticPrereleaseChannelAndSemverOrdering(t *testing.T) {
 	}
 }
 
-func TestMirrorMetadataFallbackAndChecksumProbe(t *testing.T) {
-	var calls []string
-	source := Source{Settings: Settings{Source: "custom", CustomPrefix: "https://mirror.example/{url}", Channel: "prerelease"}}
-	source.Client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		calls = append(calls, r.URL.Host)
-		if r.URL.Host == "mirror.example" {
-			return response(r, "<html>Unsupported API</html>", 200), nil
-		}
-		return response(r, `[{"tag_name":"v0.2.0"}]`, 200), nil
-	})}
-	r, err := source.Fetch(context.Background(), "")
-	if err != nil || r.Tag != "v0.2.0" || strings.Join(calls, ",") != "mirror.example,api.github.com" {
-		t.Fatalf("metadata fallback: %+v %v %v", r, err, calls)
-	}
-	for _, bad := range []bool{false, true} {
+func TestMetadataAlwaysUsesDirect(t *testing.T) {
+	for _, settings := range []Settings{{Source: "gh-proxy"}, {Source: "removed-legacy-source"}} {
+		var calls []string
+		source := Source{Settings: settings}
 		source.Client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			if r.URL.Host != "mirror.example" {
-				return nil, fmt.Errorf("probe unexpectedly used direct")
+			calls = append(calls, r.URL.Host)
+			if r.URL.Host != "api.github.com" {
+				t.Fatalf("metadata used download mirror: %s", r.URL)
 			}
-			if strings.Contains(r.URL.Path, "api.github.com") {
-				return response(r, `[{"tag_name":"v0.2.0"}]`, 200), nil
+			release := `{"tag_name":"v0.2.0","body":"release notes"}`
+			if strings.HasSuffix(r.URL.Path, "/releases") {
+				release = "[" + release + "]"
 			}
-			body := strings.Repeat("a", 64) + "  edgepick-linux-amd64.zip\n"
-			if bad {
-				body = "<html>Mirror welcome page</html>"
-			}
-			return response(r, body, 200), nil
+			return response(r, release, 200), nil
 		})}
-		result := source.Test(context.Background(), source.Settings)
-		if result.OK == bad || !result.MetadataOK {
-			t.Fatalf("probe: %+v", result)
+		for _, tag := range []string{"", "v0.2.0"} {
+			r, err := source.Fetch(context.Background(), tag)
+			if err != nil || r.Tag != "v0.2.0" || r.Notes != "release notes" {
+				t.Fatalf("direct metadata: %+v %v", r, err)
+			}
+		}
+		source.Settings.Channel = "prerelease"
+		if _, err := source.Fetch(context.Background(), ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := source.List(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if len(calls) != 4 {
+			t.Fatalf("extra metadata probes: %v", calls)
 		}
 	}
-	source.Settings = Settings{Source: "direct"}
-	source.Client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) { return nil, fmt.Errorf("offline") })}
-	result := source.Test(context.Background(), source.Settings)
-	if result.OK || result.Error == "" {
+}
+
+func TestSourceProbeOnlyMeasuresHeaderLatency(t *testing.T) {
+	calls := 0
+	source := Source{Client: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.Method != http.MethodHead || r.URL.Host != "gh-proxy.com" || strings.Contains(r.URL.Path, "api.github.com") {
+			t.Fatalf("unexpected latency probe: %s %s", r.Method, r.URL)
+		}
+		return response(r, "not a checksum", 200), nil
+	})}}
+	result := source.Test(context.Background(), Settings{Source: "gh-proxy"})
+	if !result.OK || calls != 1 || result.LatencyMs > 10000 {
+		t.Fatalf("latency probe: %+v, calls=%d", result, calls)
+	}
+	source.Client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) { return nil, fmt.Errorf("offline") })
+	if result := source.Test(context.Background(), Settings{}); result.OK || result.Error == "" {
 		t.Fatal("offline probe reported available")
+	}
+}
+
+func TestSourceProbeHardTimeout(t *testing.T) {
+	source := Source{Client: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		deadline, ok := r.Context().Deadline()
+		if !ok || time.Until(deadline) > 10*time.Second {
+			t.Fatal("latency probe has no 10000ms deadline")
+		}
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	})}}
+	start := time.Now()
+	result := source.Test(context.Background(), Settings{})
+	if result.OK || !result.TimedOut || result.LatencyMs != 10000 || time.Since(start) > 11*time.Second {
+		t.Fatalf("probe exceeded hard timeout: %+v elapsed=%s", result, time.Since(start))
 	}
 }
 
@@ -113,10 +142,10 @@ func TestMirroredStageVerifiesArchive(t *testing.T) {
 	for _, bad := range []bool{false, true} {
 		t.Run(fmt.Sprint(bad), func(t *testing.T) {
 			var calls []string
-			source := Source{Settings: Settings{Source: "custom", CustomPrefix: "https://mirror.example/{url}"}}
+			source := Source{Settings: Settings{Source: "gh-proxy"}}
 			source.Client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				calls = append(calls, r.URL.String())
-				if r.URL.Host != "mirror.example" {
+				if r.URL.Host != "gh-proxy.com" {
 					return nil, fmt.Errorf("download bypassed configured mirror")
 				}
 				if strings.HasSuffix(r.URL.Path, "/SHA256SUMS") {
@@ -129,7 +158,7 @@ func TestMirroredStageVerifiesArchive(t *testing.T) {
 				return response(r, body, 200), nil
 			})}
 			file, _, err := source.Stage(context.Background(), release, "linux-amd64", t.TempDir())
-			if len(calls) != 2 || calls[0] != "https://mirror.example/"+base+"SHA256SUMS" || calls[1] != "https://mirror.example/"+base+"edgepick-linux-amd64.zip" {
+			if len(calls) != 2 || calls[0] != "https://gh-proxy.com/"+base+"SHA256SUMS" || calls[1] != "https://gh-proxy.com/"+base+"edgepick-linux-amd64.zip" {
 				t.Fatalf("wrong download URLs: %v", calls)
 			}
 			if bad {
@@ -153,16 +182,16 @@ func TestMirrorRedirectPolicy(t *testing.T) {
 		url     string
 		allowed bool
 	}{
-		{"https://mirror.example/next", true},
+		{"https://gh-proxy.com/next", true},
 		{"https://release-assets.githubusercontent.com/next", true},
 		{"https://untrusted.example/next", false},
-		{"http://mirror.example/next", false},
-		{"https://user@mirror.example/next", false},
-		{"https://mirror.example:8443/next", false},
+		{"http://gh-proxy.com/next", false},
+		{"https://user@gh-proxy.com/next", false},
+		{"https://gh-proxy.com:8443/next", false},
 	} {
 		t.Run(tc.url, func(t *testing.T) {
 			calls := 0
-			source := Source{Settings: Settings{Source: "custom", CustomPrefix: "https://mirror.example/"}}
+			source := Source{Settings: Settings{Source: "gh-proxy"}}
 			source.Client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				calls++
 				if calls == 1 {

@@ -20,7 +20,7 @@ func (s *Server) updateAPI(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	if r.URL.Path == "/api/update/releases" && r.Method == "GET" {
-		items, err := s.App.Updater.Releases(r.Context(), s.App.Config().Update)
+		items, err := s.App.Updater.Releases(r.Context(), updater.Settings{Channel: s.App.Config().Update.Channel})
 		if err != nil {
 			fail(w, 502, "release", err.Error())
 		} else {
@@ -33,7 +33,7 @@ func (s *Server) updateAPI(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	if r.URL.Path == "/api/update" && r.Method == "GET" {
-		info, err := s.App.Updater.Check(r.Context(), r.URL.Query().Get("version"), s.App.Config().Update)
+		info, err := s.App.Updater.Check(r.Context(), r.URL.Query().Get("version"), updater.Settings{Channel: s.App.Config().Update.Channel})
 		if err != nil {
 			fail(w, 502, "release", err.Error())
 		} else {
@@ -45,11 +45,12 @@ func (s *Server) updateAPI(w http.ResponseWriter, r *http.Request) bool {
 		var body struct {
 			Version        string `json:"version"`
 			ConfigRevision int64  `json:"configRevision"`
+			Source         string `json:"source"`
 		}
 		if !decode(w, r, &body) {
 			return true
 		}
-		state, err := s.App.StartUpdate(body.Version, body.ConfigRevision)
+		state, err := s.App.StartUpdate(body.Version, body.ConfigRevision, body.Source)
 		if err != nil {
 			fail(w, 409, "update", err.Error())
 		} else {

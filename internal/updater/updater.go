@@ -37,7 +37,6 @@ type Info struct {
 	State       State     `json:"state"`
 	PublishedAt time.Time `json:"publishedAt"`
 	Channel     string    `json:"channel"`
-	SourceName  string    `json:"sourceName"`
 }
 type Plan struct {
 	ID         string            `json:"id"`
@@ -139,8 +138,6 @@ func (m *Manager) Check(ctx context.Context, tag string, settings ...Settings) (
 	i.URL = r.URL
 	i.PublishedAt = r.PublishedAt
 	i.Channel = source.Settings.Channel
-	option, _ := source.Settings.Resolve()
-	i.SourceName = option.Name
 	i.Available = !semver.IsValid(m.current) || semver.Compare(r.Tag, m.current) > 0
 	archive, sums := false, false
 	for _, a := range r.Assets {
@@ -173,6 +170,9 @@ func (m *Manager) Releases(ctx context.Context, settings Settings) ([]Release, e
 func (m *Manager) Install(tag string, settings ...Settings) (State, error) {
 	source, err := m.configuredSource(settings)
 	if err != nil {
+		return State{}, err
+	}
+	if _, err := source.Settings.Resolve(); err != nil {
 		return State{}, err
 	}
 	if tag != "" && !validTag(tag) {

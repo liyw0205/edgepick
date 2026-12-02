@@ -79,6 +79,9 @@ func (c *Client) Request(method, path string, body any) ([]byte, error) {
 	if strings.HasSuffix(path, "/generate") || strings.HasSuffix(path, "/refresh") || strings.HasPrefix(path, "/api/update?") {
 		client.Timeout = 5 * time.Minute
 	}
+	if path == "/api/update/sources/test" {
+		client.Timeout = 12 * time.Second
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err

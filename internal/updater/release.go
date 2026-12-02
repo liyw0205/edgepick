@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -81,6 +80,10 @@ func (s Source) allowed(raw string) bool {
 	return officialURL(raw)
 }
 func (s Source) request(ctx context.Context, raw string) (*http.Response, error) {
+	return s.requestMethod(ctx, http.MethodGet, raw)
+}
+
+func (s Source) requestMethod(ctx context.Context, method, raw string) (*http.Response, error) {
 	if !s.allowed(raw) {
 		return nil, errors.New("release URL is not an allowed GitHub HTTPS endpoint")
 	}
@@ -106,7 +109,7 @@ func (s Source) request(ctx context.Context, raw string) (*http.Response, error)
 		}
 		return nil
 	}
-	req, err := http.NewRequestWithContext(ctx, "GET", option.rewrite(raw), nil)
+	req, err := http.NewRequestWithContext(ctx, method, option.rewrite(raw), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +120,7 @@ func (s Source) request(ctx context.Context, raw string) (*http.Response, error)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, fmt.Errorf("cannot reach release source %s; test or change the update source", option.Name)
+		return nil, fmt.Errorf("cannot reach release source %s", option.Name)
 	}
 	if resp.StatusCode != 200 {
 		resp.Body.Close()
@@ -162,8 +165,6 @@ func (s Source) Fetch(ctx context.Context, tag string) (Release, error) {
 	}
 	return r, nil
 }
-
-func decodeReleases(body []byte, releases *[]Release) error { return json.Unmarshal(body, releases) }
 
 func (s Source) List(ctx context.Context) ([]Release, error) {
 	ctx, cancel := metadataContext(ctx)

@@ -11,7 +11,7 @@ import (
 	"github.com/liyw0205/edgepick/internal/region"
 )
 
-const DefaultNameTemplate = "{source}#{name}#{region}#{ip}#{latency}"
+const DefaultNameTemplate = "{name}#{region}#{source}#{ip}#{latency}"
 
 var nameTokens = map[string]bool{"source": true, "name": true, "region": true, "ip": true, "latency": true, "port": true, "index": true}
 

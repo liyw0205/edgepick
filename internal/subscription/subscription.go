@@ -67,6 +67,19 @@ func Open(s *store.Store, results func(string, string) (model.Snapshot, error)) 
 	} else if err != nil {
 		return nil, err
 	}
+	changed := false
+	for i := range m.items {
+		if m.items[i].NameTemplate == "{source}#{name}#{region}#{ip}#{latency}" {
+			m.items[i].NameTemplate = DefaultNameTemplate
+			m.items[i].Revision++
+			changed = true
+		}
+	}
+	if changed {
+		if err := m.persist(); err != nil {
+			return nil, err
+		}
+	}
 	return m, nil
 }
 func (m *Manager) persist() error { return m.store.WriteJSON("state/subscriptions.json", m.items) }

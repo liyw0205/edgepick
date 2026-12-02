@@ -3,7 +3,10 @@ package config
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
+
+	"github.com/liyw0205/edgepick/internal/store"
 )
 
 func TestDefaultsAndSourceValidation(t *testing.T) {
@@ -39,5 +42,28 @@ func TestExampleConfigurationMatchesSchema(t *testing.T) {
 	}
 	if err = c.Validate(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLegacyDownloadSourceIsIgnored(t *testing.T) {
+	s, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	data, _ := json.Marshal(Default())
+	var legacy map[string]any
+	_ = json.Unmarshal(data, &legacy)
+	legacy["update"] = map[string]any{"channel": "prerelease", "source": "custom", "customPrefix": "invalid-old-prefix"}
+	if err = s.WriteJSON("config.json", legacy); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(s)
+	if err != nil || c.Update.Channel != "prerelease" {
+		t.Fatalf("legacy configuration failed: %+v %v", c.Update, err)
+	}
+	settings, _ := json.Marshal(c.Update)
+	if strings.Contains(string(settings), "source") || strings.Contains(string(settings), "customPrefix") {
+		t.Fatal("download source is still persisted")
 	}
 }

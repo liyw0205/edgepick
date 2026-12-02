@@ -2,9 +2,7 @@
   "schemaVersion": 1,
   "revision": 1,
   "update": {
-    "channel": "auto",
-    "source": "direct",
-    "customPrefix": ""
+    "channel": "auto"
   },
   "server": {
     "bind": "0.0.0.0",

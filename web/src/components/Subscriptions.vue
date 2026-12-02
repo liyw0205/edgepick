@@ -1,18 +1,19 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { ArrowUpRight, Copy, Download, KeyRound, Laptop, Link, List, Plus, Pencil, QrCode, Save, Smartphone, Trash2 } from '@lucide/vue'
 import { api } from '../api'
+import { copyText } from '../clipboard'
 import { notify, reportError } from '../feedback'
 import EditorDialog from './EditorDialog.vue'
 import LinkDialog from './LinkDialog.vue'
 
-const defaultTemplate = '{source}#{name}#{region}#{ip}#{latency}'
+const defaultTemplate = '{name}#{region}#{source}#{ip}#{latency}'
 type NodeInfo={name:string;address:string;port:number;source:string;region:string;latencyMs:number|null;tls:boolean;host:string;path:string;serverName:string}
 const items=ref<any[]>([]), clients=ref<any[]>([]), selected=ref('official'), busy=ref(false)
 const links=ref<Record<string,string>>({}), dialog=ref(''), linksOpen=ref(false)
 const draft=ref<any>(null), creating=ref(false), nodeData=ref<{items:NodeInfo[];revision:string}|null>(null), nodeIndex=ref(0), search=ref('')
 const formats=[['sub','自动识别 /sub'],['v2ray','V2Ray Base64'],['clash','Mihomo YAML'],['singbox','sing-box JSON'],['vless','VLESS URI']]
-const fields=[['source','来源'],['name','订阅名'],['region','地区'],['ip','IP'],['latency','延迟'],['port','端口'],['index','序号']]
+const fields=[['name','订阅名'],['region','地区'],['source','来源'],['ip','IP'],['latency','延迟'],['port','端口'],['index','序号']]
 const current=computed(()=>items.value.find(s=>s.id===selected.value))
 const filteredNodes=computed(()=>nodeData.value?.items.filter((n:any)=>[n.name,n.address,n.region,n.source].join(' ').toLowerCase().includes(search.value.toLowerCase()))||[])
 const selectedNode=computed(()=>filteredNodes.value[nodeIndex.value])
@@ -47,7 +48,7 @@ async function reveal(){await act(async()=>{
 async function showNodes(){await act(async()=>{const result=await api(`subscriptions/${selected.value}/nodes`);nodeIndex.value=0;search.value='';nodeData.value=result})}
 async function rotate(){if(!confirm('轮换后旧订阅链接立即失效，继续？'))return;await act(async()=>{await api(`subscriptions/${selected.value}/rotate-key`,'POST');links.value={};await load();notify('订阅密钥已轮换')})}
 async function remove(){if(['official','relay'].includes(selected.value)||!confirm('删除后该订阅密钥立即失效，继续？'))return;await act(async()=>{await api(`subscriptions/${selected.value}`,'DELETE');links.value={};await load();selected.value=items.value[0]?.id||'';notify('订阅已删除')})}
-async function copy(value:string){try{await navigator.clipboard.writeText(value);notify('订阅链接已复制')}catch{dialog.value=value}}
+async function copy(value:string){if(await copyText(value))notify('订阅链接已复制');else{dialog.value=value;await nextTick();reportError('浏览器未允许复制，链接已选中')}}
 function importClient(client:any){const link=links.value[client.format];if(!link)return;location.href=client.scheme.replace('{url}',encodeURIComponent(link)).replace('{name}',encodeURIComponent(current.value.name));notify('已请求打开客户端')}
 onMounted(()=>act(load))
 </script>

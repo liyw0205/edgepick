@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/netip"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -47,7 +48,7 @@ func TestNameTemplatesAndPublicationNodeDetails(t *testing.T) {
 	if err != nil || len(nodes) != 2 || revision == "" {
 		t.Fatalf("nodes: %+v %v", nodes, err)
 	}
-	if nodes[0].Name != "official#测试订阅#中国香港#192.0.2.1#12.35ms" || nodes[1].Name != "relay#测试订阅#日本东京#2001:db8::1#20.00ms" {
+	if nodes[0].Name != "测试订阅#中国香港#official#192.0.2.1#12.35ms" || nodes[1].Name != "测试订阅#日本东京#relay#2001:db8::1#20.00ms" {
 		t.Fatalf("wrong names: %+v", nodes)
 	}
 	if nodes[0].Source != "official" || nodes[1].Source != "relay" || nodes[0].Latency == nil || *nodes[0].Latency != 12.345 {
@@ -133,5 +134,33 @@ func TestTemplateValidationAndLegacyNodes(t *testing.T) {
 	}
 	if _, _, err = m.Nodes("../unknown"); err == nil {
 		t.Fatal("unknown subscription accepted")
+	}
+}
+
+func TestPreviousDefaultTemplateMigration(t *testing.T) {
+	s, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	previous := []Subscription{
+		{ID: "official", NameTemplate: "{source}#{name}#{region}#{ip}#{latency}", Key: "same-key", Revision: 2, CurrentRevision: "existing-publication"},
+		{ID: "custom", NameTemplate: "{region}#{ip}", Key: "custom-key", Revision: 3},
+	}
+	if err = s.WriteJSON("state/subscriptions.json", previous); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		m, err := Open(s, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		item := m.items[0]
+		if item.NameTemplate != DefaultNameTemplate || item.Revision != 3 || item.Key != "same-key" || item.CurrentRevision != "existing-publication" {
+			t.Fatalf("migration changed publication or key: %+v", item)
+		}
+		if !reflect.DeepEqual(m.items[1], previous[1]) {
+			t.Fatal("custom template changed")
+		}
 	}
 }

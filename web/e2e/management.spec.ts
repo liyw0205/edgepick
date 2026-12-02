@@ -7,7 +7,7 @@ const config = {
   optimization: { activeProfile: 'official', workers: 64, samples: 3, connectTimeoutMs: 2000, probeTimeoutMs: 5000, topN: 50, maxLossPercent: 0, sortMetric: 'tcpMeanMs', verifyWsBeforePublish: true, candidateLimitPerFamily: 8192 },
   profiles: { official: { family: 'ipv4', httpPorts: [], httpsPorts: [443, 8443], sourceIds: ['official-v4', 'official-v6'], respectDeclaredPorts: true }, relay: { family: 'ipv4', httpPorts: [], httpsPorts: [443, 8443], sourceIds: ['builtin-relay'], respectDeclaredPorts: true } },
   sources: [],
-  update: {channel:'auto',source:'direct',customPrefix:''},
+  update: {channel:'auto'},
 }
 
 test.beforeEach(async ({ page }) => {
@@ -27,8 +27,8 @@ test.beforeEach(async ({ page }) => {
     if (path === 'sources') return json({ items: [] })
     if (path === 'schedules') return json({ items: [] })
     if (path === 'update/state') return json({})
-    if (path === 'update/sources') return json({items:[{id:'direct',name:'GitHub 直连'},{id:'gh-proxy',name:'gh-proxy.com'},{id:'custom',name:'自定义加速源'}]})
-    if (path === 'update/sources/test') return json({id:request.postDataJSON().source,ok:true,metadataOK:true,latencyMs:40})
+    if (path === 'update/sources') return json({items:[{id:'direct',name:'GitHub 直连'},{id:'gh-proxy',name:'gh-proxy.com'},{id:'ghfast',name:'ghfast.top'}]})
+    if (path === 'update/sources/test') return json({id:request.postDataJSON().source,ok:true,latencyMs:40})
     if (path === 'update/releases') return json({items:[{tag_name:'v0.2.0',body:'Fixture release notes',published_at:'2026-12-02T00:00:00Z',prerelease:false}]})
     if (path === 'update') return json({ current:'v0.1.0',latest:'v0.2.0',target:'linux-amd64',available:true,installable:true,notes:'Fixture release notes',state:{} })
     if (path === 'events') return route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': fixture\n\n' })
@@ -173,8 +173,8 @@ test('subscription links require successful first publication and preserve later
 for (const width of [320,390,1440]) {
   test(`subscription naming, link and node dialogs at ${width}px`,async({page},testInfo)=>{
     await page.setViewportSize({width,height:800})
-    const item={id:'official',name:'测试订阅',profileIds:['official'],family:'dual',scheme:'all',nodeLimit:50,nodeCount:2,currentRevision:'published',nameTemplate:'{source}#{name}#{region}#{ip}#{latency}',revision:2}
-    const nodes=[{name:'official#测试订阅#中国香港#192.0.2.1#12.34ms',address:'192.0.2.1',port:443,source:'official',region:'中国香港',latencyMs:12.34,tls:true,host:'worker.example.com',path:'/ws',serverName:'worker.example.com'},{name:'relay#测试订阅#日本东京#2001:db8::1#20.00ms',address:'2001:db8::1',port:8443,source:'relay',region:'日本东京',latencyMs:20,tls:true,host:'worker.example.com',path:'/ws',serverName:'worker.example.com'}]
+    const item={id:'official',name:'测试订阅',profileIds:['official'],family:'dual',scheme:'all',nodeLimit:50,nodeCount:2,currentRevision:'published',nameTemplate:'{name}#{region}#{source}#{ip}#{latency}',revision:2}
+    const nodes=[{name:'测试订阅#中国香港#official#192.0.2.1#12.34ms',address:'192.0.2.1',port:443,source:'official',region:'中国香港',latencyMs:12.34,tls:true,host:'worker.example.com',path:'/ws',serverName:'worker.example.com'},{name:'测试订阅#日本东京#relay#2001:db8::1#20.00ms',address:'2001:db8::1',port:8443,source:'relay',region:'日本东京',latencyMs:20,tls:true,host:'worker.example.com',path:'/ws',serverName:'worker.example.com'}]
     await page.route('**/api/subscriptions',route=>route.fulfill({json:{items:[item]}}))
     await page.route('**/api/subscriptions/official',route=>{const body=route.request().postDataJSON();expect(body.nameTemplate).toBe('{region}#{ip}#{latency}');item.nameTemplate=body.nameTemplate;return route.fulfill({json:item})})
     await page.route('**/api/subscriptions/official/nodes',route=>route.fulfill({json:{items:nodes,revision:'published'}}))
@@ -206,29 +206,33 @@ for (const width of [320,390,1440]) {
     await page.screenshot({path:testInfo.outputPath(`nodes-${width}.png`)})
   })
 
-  test(`update source tests, settings and release dialogs at ${width}px`,async({page},testInfo)=>{
+  test(`download-only sources, latency limit and release dialogs at ${width}px`,async({page},testInfo)=>{
     await page.setViewportSize({width,height:800})
     let savedConfig=structuredClone(config)
-    let requests:string[]=[]
+    let requests:string[]=[],patches:any[]=[],installation:any
     await page.route('**/api/config',route=>{
-      if(route.request().method()==='PATCH'){const body=route.request().postDataJSON();savedConfig={...savedConfig,revision:2,update:body.update};return route.fulfill({json:{config:savedConfig}})}
+      if(route.request().method()==='PATCH'){const body=route.request().postDataJSON();patches.push(body);savedConfig={...savedConfig,revision:2,update:body.update};return route.fulfill({json:{config:savedConfig}})}
       return route.fulfill({json:savedConfig})
     })
-    await page.route('**/api/update/sources/test',route=>{const id=route.request().postDataJSON().source;requests.push(id);return route.fulfill({json:{id,ok:id!=='direct',metadataOK:id!=='custom',latencyMs:25,error:id==='direct'?'网络不可达':''}})})
+    await page.route('**/api/update/sources/test',route=>{const body=route.request().postDataJSON();expect(Object.keys(body)).toEqual(['source']);const id=body.source;requests.push(id);return route.fulfill({json:{id,ok:id!=='direct',timedOut:id==='direct',latencyMs:id==='direct'?10000:25}})})
+    await page.route('**/api/update/install',route=>{installation=route.request().postDataJSON();return route.fulfill({json:{phase:'downloading',version:'v0.2.0'}})})
     await page.goto('/update');await page.getByLabel('Token',{exact:true}).fill('fixture8');await page.getByLabel('确认 Token').fill('fixture8');await page.getByRole('button',{name:'保存并进入'}).click()
-    await page.getByRole('button',{name:'加速源设置'}).click()
-    const dialog=page.getByRole('dialog',{name:'加速源设置'})
-    await dialog.getByLabel('更新通道').selectOption('prerelease')
-    await dialog.getByLabel('自定义加速源',{exact:true}).fill('https://mirror.example/{url}')
+    await page.getByLabel('更新通道').selectOption('prerelease')
+    await expect(page.getByRole('status')).toContainText('更新通道已保存')
+    await page.getByRole('button',{name:'下载源',exact:true}).click()
+    const dialog=page.getByRole('dialog',{name:'下载源',exact:true})
+    await expect(dialog.getByLabel('自定义加速源',{exact:true})).toHaveCount(0)
     await dialog.getByRole('button',{name:'批量测速'}).click()
     await expect(dialog.getByRole('status')).toContainText('测速完成')
-    expect(requests.sort()).toEqual(['custom','direct','gh-proxy'])
-    await expect(dialog).toContainText('网络不可达')
+    expect(requests.sort()).toEqual(['direct','gh-proxy','ghfast'])
+    await expect(dialog).toContainText('超时（10000 ms）')
+    await expect(dialog).not.toContainText('版本接口')
+    await expect(dialog.getByRole('button',{name:'保存配置'})).toHaveCount(0)
     await dialog.getByRole('radio',{name:/gh-proxy.com/}).check()
     expect(await dialog.evaluate(el=>el.scrollWidth>el.clientWidth)).toBe(false)
     await page.screenshot({path:testInfo.outputPath(`sources-${width}.png`)})
-    await dialog.getByRole('button',{name:'保存配置'}).click();await expect(dialog).toHaveCount(0)
-    expect(savedConfig.update.source).toBe('gh-proxy');expect(savedConfig.update.channel).toBe('prerelease')
+    await dialog.getByTitle('关闭',{exact:true}).click();await expect(dialog).toHaveCount(0)
+    expect(patches).toHaveLength(1);expect(savedConfig.update).toEqual({channel:'prerelease'})
     await page.getByRole('button',{name:'版本列表'}).click()
     const releases=page.getByRole('dialog',{name:'版本列表'});await expect(releases).toContainText('v0.2.0')
     await releases.getByRole('button',{name:'更新日志'}).click()
@@ -236,6 +240,79 @@ for (const width of [320,390,1440]) {
     await notes.getByTitle('关闭',{exact:true}).click();await releases.getByRole('button',{name:'选择版本'}).click()
     await expect(page.getByLabel('指定版本')).toHaveValue('v0.2.0')
     await expect(page.getByRole('button',{name:'安装 v0.2.0'})).toBeVisible()
+    await page.getByRole('button',{name:'安装 v0.2.0'}).click()
+    await expect(dialog.getByRole('radio',{name:/gh-proxy.com/})).toBeChecked()
+    page.once('dialog',dialog=>dialog.accept())
+    await dialog.getByRole('button',{name:'下载并安装 v0.2.0'}).click();await expect(dialog).toHaveCount(0)
+    expect(installation).toEqual({version:'v0.2.0',configRevision:2,source:'gh-proxy'})
+    expect(patches).toHaveLength(1)
     expect(await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth)).toBe(false)
+  })
+}
+
+test('source requests stop at the browser 10000ms deadline',async({page})=>{
+  let pending=0
+  await page.route('**/api/update/sources/test',()=>{pending++})
+  await page.goto('/update');await page.getByLabel('Token',{exact:true}).fill('fixture8');await page.getByLabel('确认 Token').fill('fixture8');await page.getByRole('button',{name:'保存并进入'}).click()
+  await page.getByRole('button',{name:'下载源',exact:true}).click()
+  const dialog=page.getByRole('dialog',{name:'下载源',exact:true})
+  await page.clock.install()
+  await dialog.getByRole('button',{name:'批量测速'}).click()
+  await expect.poll(()=>pending).toBe(3)
+  await page.clock.fastForward(10000)
+  await expect(dialog.getByRole('status')).toContainText('测速完成')
+  await expect(dialog.getByText('超时（10000 ms）',{exact:true})).toHaveCount(3)
+  await expect(dialog.getByRole('button',{name:'批量测速'})).toBeEnabled()
+})
+
+for(const mode of ['http','denied','blocked'] as const){
+  test(`subscription copy inside modal with ${mode} clipboard`,async({page})=>{
+    const link='http://panel.example:19199/v2ray?token='+ 'a'.repeat(64)
+    await page.addInitScript(mode=>{
+      if(mode!=='http')Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:()=>Promise.reject(new DOMException('Permission denied','NotAllowedError'))}})
+      if(mode==='blocked')document.execCommand=()=>false
+      ;(window as any).__copies=[]
+      document.addEventListener('copy',()=>{
+        const input=document.activeElement as HTMLTextAreaElement
+        ;(window as any).__copies.push({value:input.value.slice(input.selectionStart,input.selectionEnd),dialog:input.closest('dialog')?.querySelector('h2')?.textContent})
+      })
+    },mode)
+    await page.route('**/api/subscriptions',route=>route.fulfill({json:{items:[{id:'official',name:'测试订阅',profileIds:['official'],family:'dual',scheme:'all',nodeLimit:50,nodeCount:1,currentRevision:'published',revision:2}]}}))
+    await page.route('**/api/subscriptions/official/links',route=>route.fulfill({json:{links:Object.fromEntries(['sub','v2ray','clash','singbox','vless'].map(f=>[f,link.replace('/v2ray?','/'+f+'?')]))}}))
+    await page.route('**/api/clients',route=>route.fulfill({json:{items:[{id:'fixture',name:'Fixture Client',platforms:['Android'],format:'v2ray'}]}}))
+    if(mode==='http'){
+      await page.route('http://edgepick-http.test:4173/**',async route=>{
+        const url=new URL(route.request().url())
+        if(url.pathname.startsWith('/api/'))return route.fallback()
+        url.hostname='127.0.0.1'
+        await route.fulfill({response:await route.fetch({url:url.toString()})})
+      })
+    }
+    await page.goto(mode==='http'?'http://edgepick-http.test:4173/subscriptions':'/subscriptions')
+    if(mode==='http')expect(await page.evaluate(()=>({secure:isSecureContext,clipboard:typeof navigator.clipboard}))).toEqual({secure:false,clipboard:'undefined'})
+    await page.getByLabel('Token',{exact:true}).fill('fixture8');await page.getByLabel('确认 Token').fill('fixture8');await page.getByRole('button',{name:'保存并进入'}).click()
+    await page.getByRole('button',{name:'获取链接',exact:true}).click()
+    const links=page.getByRole('dialog',{name:'订阅地址',exact:true})
+    await links.getByTitle('复制 V2Ray Base64').click()
+    const qr=page.getByRole('dialog',{name:'订阅链接',exact:true})
+    if(mode==='blocked'){
+      await expect(qr).toBeVisible()
+      await expect(qr.getByRole('alert')).toContainText('浏览器未允许复制')
+      expect(await qr.getByLabel('URL',{exact:true}).evaluate((el:HTMLInputElement)=>document.activeElement===el&&el.value.slice(el.selectionStart!,el.selectionEnd!))).toBe(link)
+      await qr.getByRole('button',{name:'复制链接',exact:true}).click()
+      await expect(qr.getByRole('button',{name:'已复制',exact:true})).toHaveCount(0)
+      expect(await qr.getByLabel('URL',{exact:true}).evaluate((el:HTMLInputElement)=>el.value.slice(el.selectionStart!,el.selectionEnd!))).toBe(link)
+      return
+    }
+    await expect(links.getByRole('status')).toContainText('订阅链接已复制')
+    await expect(qr).toHaveCount(0)
+    expect(await page.evaluate(()=>(window as any).__copies)).toEqual([{value:link,dialog:'订阅地址'}])
+    await links.getByTitle('V2Ray Base64 二维码').click()
+    await qr.getByRole('button',{name:'复制链接',exact:true}).click()
+    await expect(qr.getByRole('button',{name:'已复制',exact:true})).toBeVisible()
+    expect(await page.evaluate(()=>(window as any).__copies[1])).toEqual({value:link,dialog:'订阅链接'})
+    await qr.getByTitle('关闭',{exact:true}).click()
+    await links.locator('.client-item').getByRole('button',{name:'复制链接',exact:true}).click()
+    expect(await page.evaluate(()=>(window as any).__copies[2])).toEqual({value:link,dialog:'订阅地址'})
   })
 }

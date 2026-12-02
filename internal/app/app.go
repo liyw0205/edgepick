@@ -142,7 +142,7 @@ func (a *App) Close() error {
 	return a.Store.Close()
 }
 func (a *App) Config() config.Config { a.mu.RLock(); defer a.mu.RUnlock(); return a.config.Clone() }
-func (a *App) StartUpdate(tag string, revision int64) (updater.State, error) {
+func (a *App) StartUpdate(tag string, revision int64, downloadSource ...string) (updater.State, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if revision != a.config.Revision {
@@ -151,7 +151,11 @@ func (a *App) StartUpdate(tag string, revision int64) (updater.State, error) {
 	if a.config.Server != a.ListeningServer {
 		return updater.State{}, errors.New("restart the service to apply listener changes before updating")
 	}
-	return a.Updater.Install(tag, a.config.Update)
+	settings := updater.Settings{Channel: a.config.Update.Channel, Source: "direct"}
+	if len(downloadSource) > 0 {
+		settings.Source = downloadSource[0]
+	}
+	return a.Updater.Install(tag, settings)
 }
 func (a *App) RequestShutdown() { a.shutdownOnce.Do(func() { close(a.Shutdown) }) }
 func (a *App) CheckControl(key string) bool {
