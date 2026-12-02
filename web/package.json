@@ -7,7 +7,7 @@
     "dev": "vite --host 127.0.0.1",
     "typecheck": "vue-tsc --noEmit",
     "build": "vite build",
-    "test:e2e": "playwright test --config playwright.config.ts"
+    "test:e2e": "go build -o ../build/e2e-server ../scripts/e2e-server && playwright test --config playwright.config.ts"
   },
   "dependencies": {
     "@lucide/vue": "^1.85.0",

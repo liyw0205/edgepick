@@ -1,0 +1,81 @@
+import { expect, test } from '@playwright/test'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { createInterface } from 'node:readline'
+import { fileURLToPath } from 'node:url'
+
+test('real backend: setup, both optimizations, subscriptions and schedules', async ({ page, request }, testInfo) => {
+  test.setTimeout(120_000)
+  let child: ChildProcess | undefined
+  try {
+    const fixture = await new Promise<{url:string;bootstrapCode:string}>((resolve, reject) => {
+      child = spawn(fileURLToPath(new URL('../../build/e2e-server', import.meta.url)), [], { cwd: fileURLToPath(new URL('../..', import.meta.url)) })
+      let errors = ''
+      child.stderr!.on('data', data => { errors += data.toString() })
+      const timer = setTimeout(() => reject(new Error(`fixture timeout: ${errors}`)), 60_000)
+      child.once('exit', code => { clearTimeout(timer); reject(new Error(`fixture exited ${code}: ${errors}`)) })
+      const lines = createInterface({ input: child.stdout! })
+      lines.once('line', line => { clearTimeout(timer); resolve(JSON.parse(line)) })
+    })
+    await page.goto(fixture.url)
+    await page.getByLabel('Bootstrap Code').fill(fixture.bootstrapCode)
+    await page.getByLabel('Token', {exact:true}).fill('real-backend-fixture-token')
+    await page.getByLabel('确认 Token').fill('real-backend-fixture-token')
+    await page.getByRole('button', {name:'保存并进入'}).click()
+    const navigate = async (name:string) => {
+      if (await page.getByRole('button', {name:'打开导航'}).isVisible()) await page.getByRole('button', {name:'打开导航'}).click()
+      await page.getByRole('button', {name,exact:true}).click()
+      await expect(page.locator('.page-heading h1')).toHaveText(name)
+    }
+    await navigate('设置')
+    await page.getByLabel('HOST', {exact:true}).fill('example.com')
+    await page.getByLabel('UUID', {exact:true}).fill('12345678-1234-4234-8234-123456789abc')
+    await page.getByRole('button', {name:'保存配置',exact:true}).click()
+    await expect(page.getByRole('status')).toContainText('配置已保存')
+    await navigate('优选任务')
+    await page.getByLabel('优选完成后发布订阅').check()
+    await page.getByRole('button', {name:'开始优选'}).click()
+    await expect(page.locator('.job-row').first()).toContainText('succeeded', {timeout:30_000})
+    await page.getByRole('button', {name:'中转优选',exact:true}).click()
+    await page.getByRole('button', {name:'开始优选'}).click()
+    await expect(page.locator('.job-row').first()).toContainText('succeeded', {timeout:30_000})
+    await navigate('IP 结果')
+    await expect(page.locator('tbody tr')).toHaveCount(2)
+    await page.screenshot({path:testInfo.outputPath('results.png'),fullPage:true})
+    await navigate('订阅管理')
+    await page.getByRole('button', {name:'获取链接'}).click()
+    await expect(page.getByText('自动识别 /sub',{exact:true})).toBeVisible()
+    // Read via the same browser session and verify all public subscription formats.
+    const links = await page.evaluate(async () => {
+      const csrf = (await (await fetch('/api/auth/session')).json()).csrf
+      return (await (await fetch('/api/subscriptions/official/links',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({baseUrl:location.origin})})).json()).links
+    })
+    for (const format of ['v2ray','clash','singbox','vless']) {
+      const response = await request.get(links[format]); expect(response.status()).toBe(200)
+      const body = await response.text(); expect(body.length).toBeGreaterThan(50)
+      if (format==='v2ray') expect(Buffer.from(body,'base64').toString()).toContain('vless://')
+      if (format==='singbox') expect(JSON.parse(body).outbounds.length).toBeGreaterThan(2)
+    }
+    await page.screenshot({path:testInfo.outputPath('subscriptions.png'),fullPage:true})
+    await navigate('定时任务')
+    await page.getByRole('button',{name:'添加计划'}).click()
+    await page.getByLabel('名称',{exact:true}).fill('每日优选测试')
+    await page.getByRole('button',{name:'预览执行时间'}).click()
+    await expect(page.locator('.time-preview li')).toHaveCount(5)
+    await page.getByRole('button',{name:'保存计划'}).click()
+    await expect(page.getByRole('heading',{name:'每日优选测试'})).toBeVisible()
+    await page.getByRole('switch',{name:'启用 每日优选测试'}).uncheck()
+    await expect(page.getByText('已暂停',{exact:true})).toBeVisible()
+    await navigate('程序更新')
+    await page.getByRole('button',{name:'检查更新'}).click()
+    await expect(page.getByText('此版本没有当前平台的完整发行包')).toBeVisible()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+  } finally {
+    if (child?.pid && child.exitCode===null) {
+      child.kill('SIGINT')
+      await new Promise<void>(resolve=>{
+        const timer=setTimeout(()=>{child?.kill('SIGKILL');resolve()},5000)
+        child!.once('exit',()=>{clearTimeout(timer);resolve()})
+      })
+    }
+  }
+})

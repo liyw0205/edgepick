@@ -63,6 +63,7 @@ for (const width of [320, 390, 768, 1024, 1440]) {
       if (view === 'schedules') await expect(page.getByText('暂无计划任务')).toBeVisible()
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
       expect(overflow, `${view} overflows at ${width}px`).toBe(false)
+      if (['subscriptions','update'].includes(view)) await page.screenshot({path:test.info().outputPath(`${view}-${width}.png`),fullPage:true})
     }
   })
 }

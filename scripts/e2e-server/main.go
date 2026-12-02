@@ -1,0 +1,109 @@
+package main
+
+import (
+	"context"
+	"crypto/sha1"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/signal"
+	"strings"
+	"time"
+
+	"github.com/liyw0205/edgepick/internal/app"
+	"github.com/liyw0205/edgepick/internal/probe"
+	"github.com/liyw0205/edgepick/internal/server"
+	"github.com/liyw0205/edgepick/internal/updater"
+	"github.com/liyw0205/edgepick/web"
+)
+
+type fixtureTransport struct{}
+
+func (fixtureTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	var body string
+	switch r.URL.String() {
+	case "https://www.cloudflare.com/ips-v4":
+		body = "192.0.2.1/32\n192.0.2.2/32\n"
+	case "https://www.cloudflare.com/ips-v6":
+		body = "2001:db8::1/128\n"
+	case "https://zip.cm.edu.kg/all.json":
+		body = `{"data":[{"ip":"198.51.100.1","port":[443,8443]},{"ip":"198.51.100.2","port":[443,8443]}]}`
+	default:
+		return nil, fmt.Errorf("unexpected fixture source: %s", r.URL)
+	}
+	return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+}
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+func run() error {
+	dir, err := os.MkdirTemp("", "edgepick-e2e-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	endpoint := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/cdn-cgi/trace" {
+			fmt.Fprint(w, "ip=203.0.113.1\ncolo=HKG\n")
+			return
+		}
+		if r.Header.Get("Upgrade") == "websocket" {
+			sum := sha1.Sum([]byte(r.Header.Get("Sec-WebSocket-Key") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+			w.Header().Set("Connection", "Upgrade")
+			w.Header().Set("Upgrade", "websocket")
+			w.Header().Set("Sec-WebSocket-Accept", base64.StdEncoding.EncodeToString(sum[:]))
+			w.WriteHeader(101)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer endpoint.Close()
+	a, err := app.Open(dir, "v0.1.0")
+	if err != nil {
+		return err
+	}
+	defer a.Close()
+	a.Jobs.Fetcher.Client = &http.Client{Transport: fixtureTransport{}, Timeout: time.Second}
+	a.Jobs.Families = func() (bool, bool) { return true, true }
+	pool := x509.NewCertPool()
+	pool.AddCert(endpoint.Certificate())
+	p := probe.Prober{RootCAs: pool, TraceHost: "example.com", DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", endpoint.Listener.Addr().String())
+	}}
+	a.Jobs.Probe = p.Probe
+	a.Subscriptions.Verify = p.VerifyWS
+	releases := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(updater.Release{Tag: "v0.2.0", Notes: "Fixture release"})
+	}))
+	defer releases.Close()
+	a.Updater.Source = updater.Source{APIBase: releases.URL, AllowURL: func(raw string) bool { return strings.HasPrefix(raw, releases.URL+"/") }}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	h := &http.Server{Handler: server.New(a, web.Assets()), ReadHeaderTimeout: 5 * time.Second}
+	_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"url": "http://" + listener.Addr().String(), "bootstrapCode": a.Bootstrap})
+	done := make(chan error, 1)
+	go func() { done <- h.Serve(listener) }()
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt)
+	defer signal.Stop(sig)
+	select {
+	case <-sig:
+	case <-a.Shutdown:
+	case err = <-done:
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	return h.Shutdown(ctx)
+}
