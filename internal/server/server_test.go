@@ -1,0 +1,191 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/liyw0205/edgepick/internal/app"
+	"github.com/liyw0205/edgepick/internal/config"
+	"github.com/liyw0205/edgepick/internal/model"
+)
+
+func TestAuthenticationAndConfigurationFlow(t *testing.T) {
+	a, err := app.Open(t.TempDir(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	s := New(a, fstest.MapFS{"index.html": {Data: []byte("<html>EdgePick</html>")}})
+	var cookie string
+	var csrf string
+	request := func(method, path string, body any, headers map[string]string) *httptest.ResponseRecorder {
+		var data []byte
+		if body != nil {
+			data, _ = json.Marshal(body)
+		}
+		r := httptest.NewRequest(method, "http://panel.example"+path, bytes.NewReader(data))
+		r.RemoteAddr = "192.0.2.1:1234"
+		r.Header.Set("Content-Type", "application/json")
+		if cookie != "" {
+			r.Header.Set("Cookie", cookie)
+		}
+		if csrf != "" {
+			r.Header.Set("X-CSRF-Token", csrf)
+		}
+		for k, v := range headers {
+			r.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		return w
+	}
+	if w := request("GET", "/api/config", nil, nil); w.Code != 401 {
+		t.Fatalf("anonymous config: %d", w.Code)
+	}
+	if w := request("GET", "/api/auth/state", nil, nil); strings.Contains(w.Body.String(), a.Bootstrap) || w.Code != 200 {
+		t.Fatal("state leaks bootstrap")
+	}
+	body := map[string]string{"bootstrapCode": a.Bootstrap, "token": "test-strong-admin-token", "tokenConfirm": "test-strong-admin-token"}
+	if w := request("POST", "/api/auth/setup", body, map[string]string{"Origin": "https://evil.example"}); w.Code != 403 {
+		t.Fatal("cross origin setup accepted")
+	}
+	w := request("POST", "/api/auth/setup", body, nil)
+	if w.Code != 200 {
+		t.Fatalf("setup: %d %s", w.Code, w.Body)
+	}
+	var login struct {
+		CSRF string `json:"csrf"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &login)
+	csrf = login.CSRF
+	c := w.Result().Cookies()[0]
+	cookie = c.String()
+	if !c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
+		t.Fatal("unsafe session cookie")
+	}
+	if w = request("GET", "/api/config", nil, nil); w.Code != 200 {
+		t.Fatal("session unauthorized")
+	}
+	patch := map[string]any{"revision": 1, "edgetunnel": map[string]string{"host": "worker.example.net", "uuid": "12345678-1234-4234-8234-123456789abc"}}
+	if w = request("PATCH", "/api/config", patch, map[string]string{"X-CSRF-Token": ""}); w.Code != 403 {
+		t.Fatal("missing CSRF accepted")
+	}
+	w = request("PATCH", "/api/config", patch, nil)
+	if w.Code != 200 {
+		t.Fatalf("config: %d %s", w.Code, w.Body)
+	}
+	if strings.Contains(w.Body.String(), "12345678") || !strings.Contains(w.Body.String(), `"uuidConfigured":true`) {
+		t.Fatal("UUID leaked or missing state")
+	}
+	if w = request("PATCH", "/api/config", patch, nil); w.Code != 409 {
+		t.Fatal("stale revision accepted")
+	}
+	w = request("PATCH", "/api/config", map[string]any{"revision": 2, "edgetunnel": map[string]string{"wsPath": "/ws?ed=2560"}}, nil)
+	if w.Code != 200 || a.Config().Edgetunnel.UUID == "" {
+		t.Fatal("omitted UUID was erased")
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	port := listener.Addr().(*net.TCPAddr).Port
+	w = request("PATCH", "/api/config", map[string]any{"revision": 3, "server": map[string]any{"bind": "127.0.0.1", "port": port}}, nil)
+	if w.Code != 422 || a.Config().Server.Port != 19199 {
+		t.Fatal("occupied port mutated config")
+	}
+	w = request("POST", "/api/control/shutdown", nil, map[string]string{"X-EdgePick-Control": a.ControlKey})
+	if w.Code != 404 {
+		t.Fatal("remote control allowed")
+	}
+	if w = request("GET", "/.cfip/config.json", nil, nil); w.Code != 404 {
+		t.Fatal("runtime config exposed")
+	}
+	if w = request("POST", "/api/auth/logout", nil, nil); w.Code != 200 {
+		t.Fatal("logout failed")
+	}
+	if w = request("GET", "/api/status", nil, nil); w.Code != 401 {
+		t.Fatal("session survived logout")
+	}
+	if body, err := io.ReadAll(w.Result().Body); err != nil || len(body) == 0 {
+		t.Fatal("missing error JSON")
+	}
+}
+
+func TestSubscriptionProtocolRoutes(t *testing.T) {
+	a, err := app.Open(t.TempDir(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	c := a.Config()
+	c.Edgetunnel.Host = "worker.example.net"
+	c.Edgetunnel.UUID = "12345678-1234-4234-8234-123456789abc"
+	raw, _ := json.Marshal(c)
+	var patch map[string]any
+	_ = json.Unmarshal(raw, &patch)
+	if _, _, err = a.PatchConfig(patch); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := model.Snapshot{RunID: "fixture", ProfileID: "official", Results: []model.Result{{Candidate: model.Candidate{IP: netip.MustParseAddr("2001:db8::1"), Port: 8443, Scheme: "https"}, Colo: "HKG", TraceVerified: true, TCPMeanMs: 10}}}
+	if err = a.Store.WriteJSON("results/official/fixture/snapshot.json", snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if err = a.Store.WriteJSON("state/official-current.json", map[string]string{"runId": "fixture"}); err != nil {
+		t.Fatal(err)
+	}
+	a.Subscriptions.Verify = func(context.Context, model.Candidate, config.Optimization, config.Edgetunnel) error { return nil }
+	if _, err = a.Subscriptions.Generate(context.Background(), a.Config(), "official"); err != nil {
+		t.Fatal(err)
+	}
+	links, err := a.Subscriptions.Links("official", "http://panel.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(links["sub"])
+	key := u.Query().Get("token")
+	h := New(a, fstest.MapFS{"index.html": {Data: []byte("EdgePick")}})
+	request := func(method, target, ua, etag string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, target, nil)
+		r.RemoteAddr = "192.0.2.10:1234"
+		r.Header.Set("User-Agent", ua)
+		if etag != "" {
+			r.Header.Set("If-None-Match", etag)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	if w := request("GET", "/sub", "", ""); w.Code != 401 {
+		t.Fatal("subscription must require its own key")
+	}
+	w := request("GET", "/sub?token="+url.QueryEscape(key), "mihomo/1.19", "")
+	if w.Code != 200 || !strings.Contains(w.Header().Get("Content-Type"), "yaml") || !strings.Contains(w.Body.String(), "type: vless") {
+		t.Fatalf("mihomo response: %d %s", w.Code, w.Body.String())
+	}
+	if w := request("HEAD", "/sub?token="+url.QueryEscape(key)+"&format=clash", "curl/8", ""); w.Code != 200 || w.Body.Len() != 0 || w.Header().Get("Content-Length") == "" {
+		t.Fatal("HEAD response invalid")
+	}
+	if conditional := request("GET", "/sub?token="+url.QueryEscape(key)+"&format=clash", "", w.Header().Get("ETag")); conditional.Code != 304 {
+		t.Fatal("ETag was not honored")
+	}
+	if w := request("GET", "/clash?token="+url.QueryEscape(key)+"&format=v2ray", "", ""); w.Code != 400 {
+		t.Fatal("fixed path accepted conflicting format")
+	}
+	w = request("GET", "/sub?token="+url.QueryEscape(key)+"&format=v2ray", "", "")
+	decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(w.Body.String()))
+	if w.Code != 200 || err != nil || !strings.Contains(string(decoded), "[2001:db8::1]:8443") {
+		t.Fatal("VLESS Base64 IPv6 export invalid")
+	}
+}

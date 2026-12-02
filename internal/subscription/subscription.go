@@ -1,0 +1,388 @@
+package subscription
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/liyw0205/edgepick/internal/config"
+	"github.com/liyw0205/edgepick/internal/model"
+	"github.com/liyw0205/edgepick/internal/probe"
+	"github.com/liyw0205/edgepick/internal/store"
+)
+
+type Subscription struct {
+	ID              string     `json:"id"`
+	Name            string     `json:"name"`
+	ProfileIDs      []string   `json:"profileIds"`
+	Family          string     `json:"family"`
+	Scheme          string     `json:"scheme"`
+	NodeLimit       int        `json:"nodeLimit"`
+	Revision        int64      `json:"revision"`
+	CurrentRevision string     `json:"currentRevision"`
+	NodeCount       int        `json:"nodeCount"`
+	GeneratedAt     *time.Time `json:"generatedAt,omitempty"`
+	Key             string     `json:"key,omitempty"`
+}
+type Publication struct {
+	ID             string            `json:"id"`
+	CreatedAt      time.Time         `json:"createdAt"`
+	ConfigRevision int64             `json:"configRevision"`
+	Nodes          []Node            `json:"nodes"`
+	Files          map[string][]byte `json:"files"`
+}
+type Manager struct {
+	mu         sync.Mutex
+	generateMu sync.Mutex
+	store      *store.Store
+	items      []Subscription
+	Results    func(string, string) (model.Snapshot, error)
+	Verify     func(context.Context, model.Candidate, config.Optimization, config.Edgetunnel) error
+}
+
+func Open(s *store.Store, results func(string, string) (model.Snapshot, error)) (*Manager, error) {
+	m := &Manager{store: s, Results: results, Verify: (probe.Prober{}).VerifyWS}
+	if err := s.ReadJSON("state/subscriptions.json", &m.items); errors.Is(err, os.ErrNotExist) {
+		for _, id := range []string{"official", "relay"} {
+			m.items = append(m.items, Subscription{ID: id, Name: "EdgePick " + id, ProfileIDs: []string{id}, Family: "dual", Scheme: "all", NodeLimit: 50, Revision: 1, Key: store.Secret()})
+		}
+		if err = m.persist(); err != nil {
+			return nil, err
+		}
+	} else if err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+func (m *Manager) persist() error { return m.store.WriteJSON("state/subscriptions.json", m.items) }
+func cloneItem(s Subscription, secret bool) Subscription {
+	s.ProfileIDs = append([]string{}, s.ProfileIDs...)
+	if !secret {
+		s.Key = ""
+	}
+	return s
+}
+func (m *Manager) List() []Subscription {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]Subscription, len(m.items))
+	for i, s := range m.items {
+		out[i] = cloneItem(s, false)
+	}
+	return out
+}
+func valid(s Subscription) error {
+	if !regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`).MatchString(s.ID) || len(s.Name) < 1 || len(s.Name) > 128 || strings.ContainsAny(s.Name, "\r\n\x00") || s.NodeLimit < 1 || s.NodeLimit > 1000 {
+		return errors.New("invalid subscription ID, name or node limit")
+	}
+	if s.Family != "dual" && s.Family != "ipv4" && s.Family != "ipv6" {
+		return errors.New("invalid family")
+	}
+	if s.Scheme != "all" && s.Scheme != "http" && s.Scheme != "https" {
+		return errors.New("invalid scheme")
+	}
+	if len(s.ProfileIDs) < 1 || len(s.ProfileIDs) > 2 {
+		return errors.New("select one or two profiles")
+	}
+	seen := map[string]bool{}
+	for _, p := range s.ProfileIDs {
+		if (p != "official" && p != "relay") || seen[p] {
+			return errors.New("invalid profile")
+		}
+		seen[p] = true
+	}
+	return nil
+}
+func (m *Manager) Save(s Subscription, create bool) (Subscription, error) {
+	if err := valid(s); err != nil {
+		return Subscription{}, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, old := range m.items {
+		if old.ID != s.ID {
+			continue
+		}
+		if create || s.Revision != old.Revision {
+			return Subscription{}, errors.New("subscription revision conflict")
+		}
+		s.Key = old.Key
+		s.CurrentRevision = old.CurrentRevision
+		s.NodeCount = old.NodeCount
+		s.GeneratedAt = old.GeneratedAt
+		s.Revision++
+		m.items[i] = s
+		if err := m.persist(); err != nil {
+			m.items[i] = old
+			return Subscription{}, err
+		}
+		return cloneItem(s, false), nil
+	}
+	if !create {
+		return Subscription{}, os.ErrNotExist
+	}
+	if len(m.items) >= 32 {
+		return Subscription{}, errors.New("subscription limit reached")
+	}
+	s.Key = store.Secret()
+	s.Revision = 1
+	s.CurrentRevision = ""
+	s.GeneratedAt = nil
+	s.NodeCount = 0
+	m.items = append(m.items, s)
+	if err := m.persist(); err != nil {
+		m.items = m.items[:len(m.items)-1]
+		return Subscription{}, err
+	}
+	return cloneItem(s, false), nil
+}
+func (m *Manager) Rotate(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, s := range m.items {
+		if s.ID == id {
+			m.items[i].Key = store.Secret()
+			m.items[i].Revision++
+			if err := m.persist(); err != nil {
+				m.items[i] = s
+				return err
+			}
+			return nil
+		}
+	}
+	return os.ErrNotExist
+}
+
+func (m *Manager) Delete(id string) error {
+	if id == "official" || id == "relay" {
+		return errors.New("built-in subscriptions cannot be deleted")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, item := range m.items {
+		if item.ID == id {
+			before := append([]Subscription{}, m.items...)
+			m.items = append(m.items[:i], m.items[i+1:]...)
+			if err := m.persist(); err != nil {
+				m.items = before
+				return err
+			}
+			return nil
+		}
+	}
+	return os.ErrNotExist
+}
+func (m *Manager) Links(id, base string) (map[string]string, error) {
+	u, err := url.Parse(base)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return nil, errors.New("select a valid public HTTP(S) origin")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, s := range m.items {
+		if s.ID == id {
+			out := map[string]string{}
+			for _, format := range []string{"sub", "v2ray", "clash", "singbox", "vless"} {
+				v := *u
+				v.Path = "/" + format
+				v.RawQuery = url.Values{"token": {s.Key}}.Encode()
+				out[format] = v.String()
+			}
+			return out, nil
+		}
+	}
+	return nil, os.ErrNotExist
+}
+func (m *Manager) Authorize(key string) (Subscription, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, s := range m.items {
+		if len(key) == 64 && subtle.ConstantTimeCompare([]byte(key), []byte(s.Key)) == 1 {
+			return cloneItem(s, true), true
+		}
+	}
+	return Subscription{}, false
+}
+func (m *Manager) Content(s Subscription, format string) ([]byte, string, string, error) {
+	if s.CurrentRevision == "" {
+		return nil, "", "", errors.New("subscription has not been generated")
+	}
+	var p Publication
+	if err := m.store.ReadJSON("subscriptions/"+s.ID+"/"+s.CurrentRevision+".json", &p); err != nil {
+		return nil, "", "", err
+	}
+	data, ok := p.Files[format]
+	if !ok {
+		return nil, "", "", errors.New("format unavailable")
+	}
+	sum := sha256.Sum256(data)
+	contentType := "text/plain; charset=utf-8"
+	if format == "clash" {
+		contentType = "application/yaml; charset=utf-8"
+	}
+	if format == "singbox" {
+		contentType = "application/json; charset=utf-8"
+	}
+	return data, contentType, `"` + hex.EncodeToString(sum[:]) + `"`, nil
+}
+
+// Publication switches the pointer only after all four formats have been encoded and saved.
+func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (Subscription, error) {
+	if c.Edgetunnel.Host == "" || c.Edgetunnel.UUID == "" {
+		return Subscription{}, errors.New("configure HOST and UUID before generating subscriptions")
+	}
+	m.generateMu.Lock()
+	defer m.generateMu.Unlock()
+	m.mu.Lock()
+	var s Subscription
+	for _, item := range m.items {
+		if item.ID == id {
+			s = cloneItem(item, true)
+			break
+		}
+	}
+	m.mu.Unlock()
+	if s.ID == "" {
+		return s, os.ErrNotExist
+	}
+	var results []model.Result
+	for _, profile := range s.ProfileIDs {
+		snapshot, err := m.Results(profile, "")
+		if err != nil {
+			return s, fmt.Errorf("no saved results for %s", profile)
+		}
+		for _, r := range snapshot.Results {
+			if !r.TraceVerified || s.Family == "ipv4" && !r.IP.Is4() || s.Family == "ipv6" && !r.IP.Is6() || s.Scheme != "all" && s.Scheme != r.Scheme {
+				continue
+			}
+			results = append(results, r)
+		}
+	}
+	sort.SliceStable(results, func(i, j int) bool {
+		if results[i].TCPMeanMs != results[j].TCPMeanMs {
+			return results[i].TCPMeanMs < results[j].TCPMeanMs
+		}
+		return results[i].Key() < results[j].Key()
+	})
+	if c.Optimization.VerifyWSBeforePublish {
+		type verified struct {
+			r  model.Result
+			ok bool
+		}
+		out := make([]verified, len(results))
+		work := make(chan int)
+		var wg sync.WaitGroup
+		for w := 0; w < c.Optimization.Workers && w < len(results); w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := range work {
+					r := results[i]
+					err := m.Verify(ctx, r.Candidate, c.Optimization, c.Edgetunnel)
+					r.WSVerified = err == nil
+					out[i] = verified{r, err == nil}
+				}
+			}()
+		}
+		for i := range results {
+			select {
+			case work <- i:
+			case <-ctx.Done():
+				close(work)
+				wg.Wait()
+				return s, ctx.Err()
+			}
+		}
+		close(work)
+		wg.Wait()
+		results = nil
+		for _, v := range out {
+			if v.ok {
+				results = append(results, v.r)
+			}
+		}
+	}
+	if ctx.Err() != nil {
+		return s, ctx.Err()
+	}
+	seen := map[string]bool{}
+	nodes := []Node{}
+	selected := []model.Result{}
+	sni := c.Edgetunnel.ServerName
+	if sni == "" {
+		sni = c.Edgetunnel.Host
+	}
+	for _, r := range results {
+		ip := r.IP.Unmap().String()
+		if seen[ip] {
+			continue
+		}
+		seen[ip] = true
+		nodes = append(nodes, Node{Name: fmt.Sprintf("%s-%s-%s-%d", s.Name, r.Colo, ip, r.Port), Address: ip, Port: r.Port, UUID: c.Edgetunnel.UUID, TLS: r.Scheme == "https", ServerName: sni, Host: c.Edgetunnel.Host, Path: c.Edgetunnel.WSPath})
+		selected = append(selected, r)
+		if len(nodes) >= s.NodeLimit {
+			break
+		}
+	}
+	if len(nodes) == 0 {
+		return s, errors.New("no nodes passed subscription filters and WS verification; previous revision preserved")
+	}
+	now := time.Now().UTC()
+	p := Publication{ID: now.Format("20060102T150405") + "-" + store.Secret()[:12], CreatedAt: now, ConfigRevision: c.Revision, Nodes: nodes, Files: map[string][]byte{}}
+	for _, format := range []string{"vless", "v2ray", "clash", "singbox"} {
+		data, _, err := Encode(nodes, format)
+		if err != nil {
+			return s, err
+		}
+		p.Files[format] = data
+	}
+	if err := m.store.WriteJSON("subscriptions/"+s.ID+"/"+p.ID+".json", p); err != nil {
+		return s, err
+	}
+	if ctx.Err() != nil {
+		return s, ctx.Err()
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	index := -1
+	for i, item := range m.items {
+		if item.ID == id {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		return s, os.ErrNotExist
+	}
+	if m.items[index].Revision != s.Revision {
+		return s, errors.New("subscription changed during generation; retry")
+	}
+	old := s
+	s.CurrentRevision = p.ID
+	s.NodeCount = len(nodes)
+	s.GeneratedAt = &now
+	s.Revision++
+	m.items[index] = s
+	if err := m.persist(); err != nil {
+		m.items[index] = old
+		return old, err
+	}
+	if s.ID == c.Optimization.ActiveProfile {
+		var b strings.Builder
+		for _, r := range selected {
+			fmt.Fprintf(&b, "%s#CF-%s-%.2fms\n", r.Address(), r.Colo, r.TCPMeanMs)
+		}
+		_ = m.store.Write("ip_test.txt", []byte(b.String()))
+	}
+	return cloneItem(s, false), nil
+}

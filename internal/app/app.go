@@ -1,0 +1,211 @@
+package app
+
+import (
+	"bytes"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"sync"
+	"time"
+
+	"context"
+	"github.com/liyw0205/edgepick/internal/auth"
+	"github.com/liyw0205/edgepick/internal/config"
+	"github.com/liyw0205/edgepick/internal/jobs"
+	"github.com/liyw0205/edgepick/internal/scheduler"
+	"github.com/liyw0205/edgepick/internal/store"
+	"github.com/liyw0205/edgepick/internal/subscription"
+)
+
+var ErrConflict = errors.New("configuration changed; reload before saving")
+
+type App struct {
+	mu              sync.RWMutex
+	Store           *store.Store
+	Auth            *auth.Manager
+	Jobs            *jobs.Manager
+	Subscriptions   *subscription.Manager
+	Scheduler       *scheduler.Manager
+	config          config.Config
+	ControlKey      string
+	InstanceID      string
+	Bootstrap       string
+	Version         string
+	StartedAt       time.Time
+	ListeningServer config.Server
+	Shutdown        chan struct{}
+	shutdownOnce    sync.Once
+}
+
+func Open(dir, version string) (*App, error) {
+	s, err := store.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			_ = s.Close()
+		}
+	}()
+	c, err := config.Load(s)
+	if err != nil {
+		return nil, err
+	}
+	keyBytes, err := os.ReadFile(s.Path("control.key"))
+	key := string(keyBytes)
+	if errors.Is(err, os.ErrNotExist) {
+		key = store.Secret()
+		err = s.Write("control.key", []byte(key))
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(key) != 64 {
+		return nil, errors.New("invalid local control key")
+	}
+	authManager, bootstrap, err := auth.Open(s)
+	if err != nil {
+		return nil, err
+	}
+	jobManager, err := jobs.Open(s)
+	if err != nil {
+		return nil, err
+	}
+	a := &App{Store: s, Auth: authManager, Jobs: jobManager, config: c, ControlKey: key, InstanceID: store.Secret(), Bootstrap: bootstrap, Version: version, StartedAt: time.Now(), Shutdown: make(chan struct{})}
+	a.ListeningServer = c.Server
+	a.Subscriptions, err = subscription.Open(s, a.Jobs.Results)
+	if err != nil {
+		a.Jobs.Close()
+		return nil, err
+	}
+	a.Jobs.OnPublish = func(ctx context.Context, c config.Config, profile string) error {
+		for _, sub := range a.Subscriptions.List() {
+			for _, p := range sub.ProfileIDs {
+				if p == profile {
+					if _, err := a.Subscriptions.Generate(ctx, c, sub.ID); err != nil {
+						return err
+					}
+					break
+				}
+			}
+		}
+		return nil
+	}
+	a.Scheduler, err = scheduler.Open(s, a.Config, a.Jobs.StartKey)
+	if err != nil {
+		a.Jobs.Close()
+		return nil, err
+	}
+	a.Scheduler.Run()
+	ok = true
+	return a, nil
+}
+
+func (a *App) Close() error          { a.Scheduler.Close(); a.Jobs.Close(); return a.Store.Close() }
+func (a *App) Config() config.Config { a.mu.RLock(); defer a.mu.RUnlock(); return a.config.Clone() }
+func (a *App) RequestShutdown()      { a.shutdownOnce.Do(func() { close(a.Shutdown) }) }
+func (a *App) CheckControl(key string) bool {
+	return subtle.ConstantTimeCompare([]byte(key), []byte(a.ControlKey)) == 1
+}
+func (a *App) ResetAuth() (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	code, err := a.Auth.Reset()
+	if err == nil {
+		a.Bootstrap = code
+	}
+	return code, err
+}
+func (a *App) BootstrapCode() string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if !a.Auth.NeedsSetup() {
+		return ""
+	}
+	return a.Bootstrap
+}
+func (a *App) PublicConfig() map[string]any {
+	c := a.Config()
+	configured := c.Edgetunnel.UUID != ""
+	c.Edgetunnel.UUID = ""
+	for i := range c.Sources {
+		c.Sources[i].Content = ""
+	}
+	b, _ := json.Marshal(c)
+	var out map[string]any
+	_ = json.Unmarshal(b, &out)
+	out["uuidConfigured"] = configured
+	return out
+}
+
+// Config patches preserve omitted fields, especially the write-only UUID.
+func merge(target, patch map[string]any) {
+	for k, v := range patch {
+		if child, ok := v.(map[string]any); ok {
+			if previous, ok := target[k].(map[string]any); ok {
+				merge(previous, child)
+				continue
+			}
+		}
+		target[k] = v
+	}
+}
+func (a *App) PatchConfig(patch map[string]any) (config.Config, bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	rawRevision, ok := patch["revision"].(float64)
+	if !ok || rawRevision != float64(a.config.Revision) {
+		return config.Config{}, false, ErrConflict
+	}
+	delete(patch, "uuidConfigured")
+	if incoming, ok := patch["sources"].([]any); ok {
+		contents := map[string]string{}
+		for _, item := range a.config.Sources {
+			contents[item.ID] = item.Content
+		}
+		for _, value := range incoming {
+			if item, ok := value.(map[string]any); ok {
+				if _, present := item["content"]; !present {
+					if id, ok := item["id"].(string); ok && contents[id] != "" {
+						item["content"] = contents[id]
+					}
+				}
+			}
+		}
+	}
+	b, _ := json.Marshal(a.config)
+	var current map[string]any
+	_ = json.Unmarshal(b, &current)
+	merge(current, patch)
+	b, err := json.Marshal(current)
+	if err != nil {
+		return config.Config{}, false, err
+	}
+	var next config.Config
+	decoder := json.NewDecoder(bytes.NewReader(b))
+	decoder.DisallowUnknownFields()
+	if err = decoder.Decode(&next); err != nil {
+		return config.Config{}, false, err
+	}
+	next.Revision = a.config.Revision + 1
+	if err = next.Validate(); err != nil {
+		return config.Config{}, false, err
+	}
+	restart := next.Server.Bind != a.config.Server.Bind || next.Server.Port != a.config.Server.Port
+	if restart {
+		listener, err := net.Listen("tcp", next.Server.Address())
+		if err != nil {
+			return config.Config{}, false, fmt.Errorf("cannot use new listen address: %w", err)
+		}
+		_ = listener.Close()
+	}
+	if err = a.Store.WriteJSON("config.json", next); err != nil {
+		return config.Config{}, false, err
+	}
+	a.config = next
+	return next.Clone(), restart, nil
+}

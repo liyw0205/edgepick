@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "revision": 1,
+  "server": {
+    "bind": "0.0.0.0",
+    "port": 19199,
+    "publicBaseUrl": ""
+  },
+  "edgetunnel": {
+    "host": "",
+    "wsPath": "/",
+    "serverName": ""
+  },
+  "optimization": {
+    "activeProfile": "official",
+    "workers": 64,
+    "samples": 3,
+    "connectTimeoutMs": 2000,
+    "probeTimeoutMs": 5000,
+    "topN": 50,
+    "maxLossPercent": 0,
+    "sortMetric": "tcpMeanMs",
+    "verifyWsBeforePublish": true,
+    "candidateLimitPerFamily": 8192
+  },
+  "profiles": {
+    "official": {
+      "family": "ipv4",
+      "httpPorts": [],
+      "httpsPorts": [443, 8443],
+      "sourceIds": ["official-v4", "official-v6"],
+      "respectDeclaredPorts": true
+    },
+    "relay": {
+      "family": "ipv4",
+      "httpPorts": [],
+      "httpsPorts": [443, 8443],
+      "sourceIds": ["builtin-relay"],
+      "respectDeclaredPorts": true
+    }
+  },
+  "sources": [
+    {
+      "id": "official-v4",
+      "name": "Cloudflare IPv4",
+      "kind": "official",
+      "url": "https://www.cloudflare.com/ips-v4",
+      "enabled": true
+    },
+    {
+      "id": "official-v6",
+      "name": "Cloudflare IPv6",
+      "kind": "official",
+      "url": "https://www.cloudflare.com/ips-v6",
+      "enabled": true
+    },
+    {
+      "id": "builtin-relay",
+      "name": "内置中转源",
+      "kind": "relay-json",
+      "url": "https://zip.cm.edu.kg/all.json",
+      "enabled": true
+    }
+  ]
+}

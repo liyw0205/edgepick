@@ -1,0 +1,161 @@
+#!/bin/sh
+set -eu
+
+repo=liyw0205/edgepick
+install_dir=$PWD
+data_dir=$PWD/.cfip
+version=
+start=0
+
+usage() {
+	printf '%s\n' 'Usage: install.sh [--install-dir PATH] [--data-dir PATH] [--version TAG] [--start]'
+}
+
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+		--install-dir|--data-dir|--version)
+			[ "$#" -ge 2 ] || { usage >&2; exit 2; }
+			case "$1" in
+				--install-dir) install_dir=$2 ;;
+				--data-dir) data_dir=$2 ;;
+				--version) version=$2 ;;
+			esac
+			shift 2
+			;;
+		--start) start=1; shift ;;
+		-h|--help) usage; exit 0 ;;
+		*) printf 'Unknown option: %s\n' "$1" >&2; usage >&2; exit 2 ;;
+	esac
+done
+
+validate_tag() {
+	case "$1" in v[0-9]*.[0-9]*.[0-9]*) ;; *) return 1 ;; esac
+	case "$1" in *[!v0-9A-Za-z.+-]*) return 1 ;; esac
+	body=${1#v}
+	major=${body%%.*}
+	rest=${body#*.}
+	minor=${rest%%.*}
+	patch=${rest#*.}
+	patch=${patch%%[-+]*}
+	for part in "$major" "$minor" "$patch"; do case "$part" in ''|*[!0-9]*) return 1 ;; esac; done
+	[ "${#1}" -le 64 ]
+}
+
+machine=$(uname -m)
+system=$(uname -s)
+android=0
+if [ -n "${PREFIX:-}" ] && case "$PREFIX" in *com.termux*|*/termux/*) true ;; *) false ;; esac; then
+	android=1
+elif [ -x /system/bin/getprop ] || [ "$(uname -o 2>/dev/null || true)" = Android ]; then
+	android=1
+fi
+
+case "$machine" in
+	x86_64|amd64) arch=amd64 ;;
+	aarch64|arm64) arch=arm64 ;;
+	armv7l|armv7) arch=armv7 ;;
+	*) printf 'Unsupported machine architecture: %s\n' "$machine" >&2; exit 1 ;;
+esac
+
+if [ "$android" -eq 1 ]; then
+	[ "$arch" = arm64 ] || { printf '%s\n' 'Only Android arm64/Termux is supported.' >&2; exit 1; }
+	target=android-arm64-termux
+	binary=edgepick
+else
+	case "$system" in
+		Linux)
+			case "$arch" in amd64) target=linux-amd64 ;; arm64) target=linux-arm64 ;; armv7) target=linux-armv7 ;; *) exit 1 ;; esac
+			binary=edgepick
+			;;
+		Darwin)
+			case "$arch" in amd64|arm64) target="darwin-$arch" ;; *) exit 1 ;; esac
+			binary=edgepick
+			;;
+		*) printf 'Unsupported operating system: %s\n' "$system" >&2; exit 1 ;;
+	esac
+fi
+
+if [ -z "$version" ]; then
+	api=https://api.github.com/repos/$repo/releases/latest
+else
+	validate_tag "$version" || { printf '%s\n' 'Invalid release tag.' >&2; exit 2; }
+	api="https://api.github.com/repos/$repo/releases/tags/$version"
+fi
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/edgepick-install.XXXXXX")
+cleanup() { rm -rf "$tmp"; }
+trap cleanup EXIT HUP INT TERM
+
+download() {
+	url=$1
+	dest=$2
+	if command -v curl >/dev/null 2>&1; then
+		curl -fLsS --connect-timeout 15 --max-time 180 -H 'Accept: application/vnd.github+json' -H 'User-Agent: EdgePick-installer' "$url" -o "$dest"
+	elif command -v wget >/dev/null 2>&1; then
+		wget -q -T 180 --header='Accept: application/vnd.github+json' --header='User-Agent: EdgePick-installer' -O "$dest" "$url"
+	else
+		printf '%s\n' 'curl or wget is required.' >&2
+		return 1
+	fi
+}
+
+download "$api" "$tmp/release.json" || { printf '%s\n' 'Could not read the GitHub Release.' >&2; exit 1; }
+tag=$(sed -n 's/.*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp/release.json" | sed -n '1p')
+validate_tag "$tag" || { printf '%s\n' 'Release response has no valid tag_name.' >&2; exit 1; }
+if [ -n "$version" ] && [ "$tag" != "$version" ]; then
+	printf 'Requested %s, received %s.\n' "$version" "$tag" >&2
+	exit 1
+fi
+asset=edgepick-$target.zip
+base=https://github.com/$repo/releases/download/$tag
+download "$base/SHA256SUMS" "$tmp/SHA256SUMS" || { printf '%s\n' 'Release SHA256SUMS is missing.' >&2; exit 1; }
+download "$base/$asset" "$tmp/$asset" || { printf 'Release asset missing: %s\n' "$asset" >&2; exit 1; }
+expected=$(awk -v file="$asset" '$2==file || $2=="*" file {print $1}' "$tmp/SHA256SUMS")
+case "$expected" in
+	*[!0-9a-fA-F]*|"") printf '%s\n' 'No valid checksum entry for this platform.' >&2; exit 1 ;;
+esac
+[ "${#expected}" -eq 64 ] || { printf '%s\n' 'Invalid SHA-256 checksum length.' >&2; exit 1; }
+if command -v sha256sum >/dev/null 2>&1; then
+	actual=$(sha256sum "$tmp/$asset" | awk '{print $1}')
+elif command -v shasum >/dev/null 2>&1; then
+	actual=$(shasum -a 256 "$tmp/$asset" | awk '{print $1}')
+elif command -v busybox >/dev/null 2>&1 && busybox sha256sum "$tmp/$asset" >/dev/null 2>&1; then
+	actual=$(busybox sha256sum "$tmp/$asset" | awk '{print $1}')
+else
+	printf '%s\n' 'A SHA-256 utility is required.' >&2
+	exit 1
+fi
+[ "$(printf '%s' "$actual" | tr 'A-F' 'a-f')" = "$(printf '%s' "$expected" | tr 'A-F' 'a-f')" ] || { printf '%s\n' 'Release checksum mismatch.' >&2; exit 1; }
+
+command -v unzip >/dev/null 2>&1 || { printf '%s\n' 'unzip is required.' >&2; exit 1; }
+mkdir -p "$tmp/stage" "$install_dir/bin"
+unzip -p "$tmp/$asset" "bin/$binary" > "$tmp/stage/$binary"
+unzip -p "$tmp/$asset" VERSION > "$tmp/stage/VERSION"
+chmod 700 "$tmp/stage/$binary"
+reported=$("$tmp/stage/$binary" version --json)
+reported_version=$(printf '%s' "$reported" | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')
+reported_target=$(printf '%s' "$reported" | sed -n 's/.*"target":"\([^"]*\)".*/\1/p')
+[ "$reported_version" = "$tag" ] && [ "$reported_target" = "$target" ] || { printf '%s\n' 'Binary target/version verification failed.' >&2; exit 1; }
+
+destination=$install_dir/bin/$binary
+backup=$tmp/previous
+if [ -f "$destination" ]; then cp "$destination" "$backup"; fi
+mv "$tmp/stage/$binary" "$destination"
+chmod 700 "$destination"
+if ! "$destination" version --json >/dev/null 2>&1; then
+	if [ -f "$backup" ]; then mv "$backup" "$destination"; else rm -f "$destination"; fi
+	printf '%s\n' 'Installed binary failed its local startup check; previous version restored.' >&2
+	exit 1
+fi
+
+if [ "$start" -eq 1 ]; then
+	if ! "$destination" --data-dir "$data_dir" start; then
+		if [ -f "$backup" ]; then mv "$backup" "$destination"; else rm -f "$destination"; fi
+		printf '%s\n' 'Service startup failed; previous binary restored. Data was left untouched.' >&2
+		exit 1
+	fi
+fi
+
+printf 'Installed EdgePick %s (%s) at %s\n' "$tag" "$target" "$destination"
+printf 'Data directory: %s\n' "$data_dir"
+printf 'Run: %s --data-dir %s start\n' "$destination" "$data_dir"

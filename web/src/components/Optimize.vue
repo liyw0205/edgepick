@@ -1,0 +1,38 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { Play, Save, Square } from '@lucide/vue'
+import { api } from '../api'
+
+const props=defineProps<{config:any,jobs:any[]}>()
+const emit=defineEmits<{updated:[config:any]}>()
+const error=ref(''),notice=ref(''),busy=ref(false)
+const profile=ref(props.config.optimization.activeProfile)
+const current=computed(()=>props.config.profiles[profile.value])
+const running=computed(()=>props.jobs.find(j=>j.state==='running'))
+const httpsPorts=[443,2053,2083,2087,2096,8443],httpPorts=[80,8080,8880,2052,2082,2086,2095]
+const custom=ref(''),customScheme=ref('https')
+const publish=ref(false)
+async function save(){const payload=JSON.parse(JSON.stringify(props.config));delete payload.uuidConfigured;payload.optimization.activeProfile=profile.value;const result=await api('config','PATCH',payload);emit('updated',result.config);return result.config}
+async function execute(start:boolean){busy.value=true;error.value='';notice.value='';try{const config=await save();if(start){await api('jobs','POST',{profileId:profile.value,configRevision:config.revision,publishSubscriptions:publish.value});notice.value='优选任务已启动'}else{notice.value='优选配置已保存'}}catch(e){error.value=String(e)}finally{busy.value=false}}
+async function cancel(){try{await api(`jobs/${running.value.id}/cancel`,'POST')}catch(e){error.value=String(e)}}
+function addPort(){const port=Number(custom.value);if(!Number.isInteger(port)||port<1||port>65535){error.value='端口应为 1 至 65535 的整数';return}const key=customScheme.value==='https'?'httpsPorts':'httpPorts';if(!current.value[key].includes(port))current.value[key].push(port);custom.value=''}
+</script>
+<template>
+  <p v-if="error" class="error" role="alert">{{error}}</p><p v-if="notice" class="notice" role="status">{{notice}}</p>
+  <div class="segmented" aria-label="优选模式"><button v-for="[id,label] in [['official','官方优选'],['relay','中转优选']]" :key="id" :class="{selected:profile===id}" :aria-pressed="profile===id" @click="profile=id">{{label}}</button></div>
+  <form @submit.prevent="execute(true)">
+    <fieldset :disabled="busy||!!running">
+      <section class="section"><h2>连接目标</h2><label class="narrow">地址族<select v-model="current.family"><option value="ipv4">IPv4</option><option value="ipv6">IPv6</option><option value="dual">IPv4 + IPv6</option></select></label>
+        <div class="port-options"><h3>HTTPS</h3><div class="checks"><label v-for="port in [...new Set([...httpsPorts,...current.httpsPorts])]" :key="port" class="check"><input v-model="current.httpsPorts" type="checkbox" :value="port"/>{{port}}</label></div><h3>HTTP</h3><div class="checks"><label v-for="port in [...new Set([...httpPorts,...current.httpPorts])]" :key="port" class="check"><input v-model="current.httpPorts" type="checkbox" :value="port"/>{{port}}</label></div></div>
+        <div class="row custom-port"><label>自定义端口<input v-model="custom" type="number" min="1" max="65535"/></label><label>协议<select v-model="customScheme"><option>https</option><option>http</option></select></label><button type="button" @click="addPort">添加</button></div>
+        <label v-if="profile==='relay'" class="check"><input v-model="current.respectDeclaredPorts" type="checkbox"/>仅测试来源声明的端口</label>
+      </section>
+      <section class="section"><h2>延迟测试</h2><div class="form-grid"><label>并发数<input v-model.number="config.optimization.workers" type="number" min="1" max="512" required/></label><label>每端点样本数<input v-model.number="config.optimization.samples" type="number" min="1" max="10" required/></label><label>保留 IP 数<input v-model.number="config.optimization.topN" type="number" min="1" max="1000" required/></label><label>排序指标<select v-model="config.optimization.sortMetric"><option value="tcpMeanMs">平均 TCP 延迟</option><option value="ttfbMeanMs">平均首字节耗时</option><option value="totalMeanMs">平均请求总耗时</option></select></label></div>
+        <details class="advanced"><summary>高级参数</summary><div class="form-grid"><label>连接超时 (ms)<input v-model.number="config.optimization.connectTimeoutMs" type="number" min="100" max="60000" required/></label><label>单次探测超时 (ms)<input v-model.number="config.optimization.probeTimeoutMs" type="number" min="100" max="120000" required/></label><label>允许失败率 (%)<input v-model.number="config.optimization.maxLossPercent" type="number" min="0" max="99" required/></label><label>每地址族候选上限<input v-model.number="config.optimization.candidateLimitPerFamily" type="number" min="1" max="65536" required/></label></div></details>
+      </section>
+      <label class="check"><input v-model="publish" type="checkbox"/>优选完成后发布订阅</label><label class="check"><input v-model="config.optimization.verifyWsBeforePublish" type="checkbox"/>发布前校验 HOST WebSocket</label>
+      <div class="form-actions row"><button type="button" @click="execute(false)"><Save :size="17"/>保存配置</button><button class="primary" type="submit"><Play :size="17"/>开始优选</button></div>
+    </fieldset>
+  </form>
+  <section class="section"><div class="section-title"><h2>优选任务</h2><button v-if="running" class="danger" @click="cancel"><Square :size="16"/>取消任务</button></div><p v-if="jobs.length===0" class="empty">暂无优选任务</p><article v-for="job in jobs.slice(0,10)" :key="job.id" class="job-row"><div><strong>{{job.profileId==='official'?'官方':'中转'}} · {{job.state}}</strong><small>{{new Date(job.startedAt).toLocaleString()}}</small></div><div><span>{{job.stage}} · {{job.progress.done}} / {{job.progress.total}}</span><small>通过 {{job.progress.passed}} · 失败 {{job.progress.failed}}</small></div><p v-if="job.error" class="error">{{job.error}}</p><p v-for="warning in job.warnings" :key="warning" class="muted">{{warning}}</p><progress v-if="job.state==='running'&&job.progress.total" :value="job.progress.done" :max="job.progress.total"></progress></article></section>
+</template>

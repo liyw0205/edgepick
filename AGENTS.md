@@ -1,7 +1,8 @@
 # EdgePick Development
 
 - Reply in Simplified Chinese unless requested otherwise.
-- The current deliverable is a repository bootstrap and local development plan.
+- The active goal is to implement the local development plan and release
+  version tags when the implemented behavior has been verified.
 - When implementing the application, read local `docs/README.md` and
   `docs/05-goal.md` if present. They are intentionally absent from Git.
 - Do not start a goal unless the user explicitly asks to start one.

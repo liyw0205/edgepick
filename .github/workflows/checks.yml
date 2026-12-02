@@ -1,0 +1,108 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: npm ci --prefix web
+      - run: npm --prefix web run typecheck
+      - run: npm --prefix web run build
+      - run: npm exec --prefix web -- playwright install --with-deps chromium webkit
+      - run: npm --prefix web run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-evidence
+          path: |
+            web/test-results/
+            web/playwright-report/
+          if-no-files-found: ignore
+
+  go:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --prefix web
+      - run: npm --prefix web run build
+      - run: go test ./...
+      - run: go vet ./...
+      - run: go test -race ./internal/...
+      - name: Verify repository boundaries
+        run: |
+          set -eu
+          test -z "$(git ls-files -- docs .cfip ':(glob)**/.cfip/**')"
+          git check-ignore -q --no-index docs/.boundary-check
+          git check-ignore -q --no-index .cfip/.boundary-check
+
+  cross-build:
+    needs: go
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: linux-amd64, goos: linux, goarch: amd64, goarm: '', pie: ''}
+          - {target: linux-arm64, goos: linux, goarch: arm64, goarm: '', pie: ''}
+          - {target: linux-armv7, goos: linux, goarch: arm, goarm: '7', pie: ''}
+          - {target: android-arm64-termux, goos: android, goarch: arm64, goarm: '', pie: pie}
+          - {target: windows-amd64, goos: windows, goarch: amd64, goarm: '', pie: ''}
+          - {target: windows-arm64, goos: windows, goarch: arm64, goarm: '', pie: ''}
+          - {target: darwin-amd64, goos: darwin, goarch: amd64, goarm: '', pie: ''}
+          - {target: darwin-arm64, goos: darwin, goarch: arm64, goarm: '', pie: ''}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --prefix web
+      - run: npm --prefix web run build
+      - name: Cross compile
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          GOARM: ${{ matrix.goarm }}
+          PIE: ${{ matrix.pie }}
+        run: |
+          set -eu
+          mkdir -p build/${{ matrix.target }}
+          if [ -n "$PIE" ]; then
+            CGO_ENABLED=0 go build -buildmode="$PIE" -trimpath -o build/${{ matrix.target }}/edgepick ./cmd/edgepick
+          elif [ "$GOOS" = windows ]; then
+            CGO_ENABLED=0 go build -trimpath -o build/${{ matrix.target }}/edgepick.exe ./cmd/edgepick
+          else
+            CGO_ENABLED=0 go build -trimpath -o build/${{ matrix.target }}/edgepick ./cmd/edgepick
+          fi

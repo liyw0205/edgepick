@@ -17,6 +17,8 @@
 /web/node_modules/
 /test-results/
 /playwright-report/
+/web/test-results/
+/web/playwright-report/
 /coverage/
 *.test
 *.prof
