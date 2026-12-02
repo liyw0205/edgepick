@@ -3,7 +3,9 @@ import { onMounted, ref, watch } from 'vue'
 import { Copy, Download, RefreshCw } from '@lucide/vue'
 import { api } from '../api'
 const props=defineProps<{profile:string,jobRevision:string}>()
-const profile=ref(props.profile),family=ref(''),run=ref(''),data=ref<any>({items:[],history:[],total:0}),error=ref(''),notice=ref(''),busy=ref(false),offset=ref(0)
+const query=new URLSearchParams(location.search)
+const profile=ref(query.get('profile')||props.profile),family=ref(query.get('family')||''),run=ref(query.get('run')||''),data=ref<any>({items:[],history:[],total:0}),error=ref(''),notice=ref(''),busy=ref(false),offset=ref(Number(query.get('offset'))||0)
+watch([profile,family,run,offset],()=>{const url=new URL(location.href);for(const [key,value] of Object.entries({profile:profile.value,family:family.value,run:run.value,offset:String(offset.value)})){if(value)url.searchParams.set(key,value);else url.searchParams.delete(key)}history.replaceState(null,'',url)})
 async function load(){busy.value=true;error.value='';try{data.value=await api(`results?profile=${profile.value}&family=${family.value}&run=${encodeURIComponent(run.value)}&offset=${offset.value}`)}catch(e){error.value=String(e)}finally{busy.value=false}}
 async function copy(text:string){try{await navigator.clipboard.writeText(text);notice.value='已复制端点'}catch{notice.value=text}}
 function endpoint(row:any){return `${row.ip.includes(':')?'['+row.ip+']':row.ip}:${row.port}`}

@@ -23,6 +23,7 @@ const config = ref<any>(null)
 const uuid = ref('')
 const clearUUID = ref(false)
 const jobs=ref<any[]>([])
+const overview=ref<any>({})
 let events:EventSource|undefined
 const jobRevision=computed(()=>JSON.stringify(jobs.value.map(j=>[j.id,j.state])))
 const nav = [ { id:'overview', name:'概览', icon:LayoutDashboard },{id:'optimize',name:'优选任务',icon:Zap},{id:'results',name:'IP 结果',icon:Database},{id:'sources',name:'来源管理',icon:Globe},{id:'subscriptions',name:'订阅管理',icon:Link},{id:'schedules',name:'定时任务',icon:CalendarClock}, { id:'settings', name:'设置', icon:Settings }, { id:'account', name:'管理认证', icon:ShieldCheck } ]
@@ -36,6 +37,8 @@ async function action(fn:()=>Promise<void>) {
   try { await fn() } catch(e) { error.value=e instanceof Error?e.message:String(e) } finally {busy.value=false}
 }
 async function refresh() { const [s,c,j]=await Promise.all([api('status'),api('config'),api('jobs')]);status.value=s;config.value=c;jobs.value=j.items }
+async function refreshOverview(){try{overview.value=await api('overview')}catch(e){error.value=String(e)}}
+watch([state,jobRevision,page],()=>{if(state.value==='ready'&&page.value==='overview')refreshOverview()})
 watch(state,value=>{events?.close();if(value==='ready'){events=new EventSource('/api/events');events.addEventListener('snapshot',e=>{jobs.value=JSON.parse((e as MessageEvent).data).jobs})}})
 onUnmounted(()=>{events?.close();window.removeEventListener('popstate',restorePage)})
 async function initialize() {
@@ -99,6 +102,7 @@ onMounted(()=>{restorePage();window.addEventListener('popstate',restorePage);ini
         <p v-if="error" role="alert" class="error">{{error}}</p><p v-if="notice" role="status" class="notice"><Check :size="17"/>{{notice}}</p>
         <template v-if="page==='overview'">
           <div class="summary"><div><span>当前模式</span><strong>{{status.activeProfile==='official'?'官方优选':'中转优选'}}</strong></div><div><span>监听端口</span><strong>{{status.port}}</strong></div><div><span>运行版本</span><strong>{{status.version}}</strong></div></div>
+          <section class="section"><div class="section-title"><h2>优选结果</h2><button class="primary" @click="page='optimize'"><Zap :size="17"/>优选 IP</button></div><dl class="details"><div><dt>有效 IP 数</dt><dd>{{overview.resultCount||0}}</dd></div><div><dt>最低 TCP 延迟</dt><dd>{{overview.bestTcpMeanMs===undefined?'尚无结果':overview.bestTcpMeanMs.toFixed(2)+' ms'}}</dd></div><div><dt>最近成功</dt><dd>{{overview.finishedAt?new Date(overview.finishedAt).toLocaleString():'尚无结果'}}</dd></div><div><dt>下次计划</dt><dd>{{overview.nextAt?new Date(overview.nextAt).toLocaleString():'暂无计划'}}</dd></div></dl></section>
           <section class="section"><h2>运行配置</h2><dl class="details"><div><dt>HOST</dt><dd>{{config.edgetunnel.host||'未配置'}}</dd></div><div><dt>UUID</dt><dd>{{config.uuidConfigured?'已配置':'未配置'}}</dd></div><div><dt>数据目录</dt><dd class="mono">{{status.dataDir}}</dd></div><div><dt>启动时间</dt><dd>{{new Date(status.startedAt).toLocaleString()}}</dd></div></dl><button class="quiet" @click="page='settings'"><Settings :size="17"/>修改配置</button></section>
           <section class="section"><div class="section-title"><h2>最近任务</h2><button @click="page='optimize'"><Zap :size="17"/>优选 IP</button></div><p v-if="jobs.length===0" class="empty">尚无优选任务</p><article v-for="job in jobs.slice(0,5)" :key="job.id" class="job-row"><strong>{{job.profileId==='official'?'官方优选':'中转优选'}} · {{job.state}}</strong><small>{{new Date(job.startedAt).toLocaleString()}} · 通过 {{job.progress.passed}} / {{job.progress.total}}</small><p v-if="job.error" class="error">{{job.error}}</p></article></section>
         </template>

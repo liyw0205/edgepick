@@ -19,6 +19,7 @@ test.beforeEach(async ({ page }) => {
     if (path === 'status') return json({ version: 'test', instanceId: 'fixture', startedAt: new Date().toISOString(), port: 19199, configuredPort: 19199, activeProfile: 'official', setupRequired: false, dataDir: '/tmp/.cfip', activeJob: '' })
     if (path === 'config') return request.method() === 'PATCH' ? json({ config, restartRequired: false }) : json(config)
     if (path === 'jobs') return json({ items: [] })
+    if (path === 'overview') return json({ resultCount:0 })
     if (path.startsWith('results')) return json({ items: [{ip:'2001:db8:1234:5678:abcd:ef12:3456:789a',port:8443,scheme:'https',tcpMeanMs:20,lossPercent:0,colo:'HKG',wsVerified:true}], history: [], total: 1 })
     if (path === 'subscriptions') return json({ items: [{ id: 'official', name: 'EdgePick official', profileIds: ['official'], family: 'dual', scheme: 'all', nodeLimit: 50, revision: 1, nodeCount: 0, currentRevision: '' }] })
     if (path === 'clients') return json({ items: [] })

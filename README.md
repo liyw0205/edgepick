@@ -2,7 +2,7 @@
 
 Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
-当前处于早期开发阶段，尚无正式 Release 或一键安装包。仓库源码持续开发中。
+当前为 **v0.1.0-rc.1 候选版本**。版本资产和校验文件由通过检查的 tag 工作流生成，见 [Releases](https://github.com/liyw0205/edgepick/releases)。预发布需明确指定版本。
 
 - Go 单文件程序，内嵌响应式 Web 管理界面，同时提供彩色终端菜单。
 - 默认端口 **19199**，可配置；运行数据保存在工作目录的 `.cfip/`。
@@ -10,7 +10,47 @@ Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 - 并发测延迟、去重、默认保存前 50；支持手动优选和定时优选。
 - VLESS + WebSocket 订阅，支持 V2Ray、Mihomo/Clash Meta、sing-box；`/sub` 自动选择格式。
 - 首次设置管理 Token，订阅使用独立密钥；支持客户端导入和复制链接。
-- 目标运行平台为 Linux、Android/Termux、Windows 和 macOS；各平台发行包、安装器与更新器尚未发布。
+- Linux、Android/Termux、Windows 和 macOS 独立发行包；菜单、命令行和网页共用校验/回滚更新器。
+
+## 安装
+
+在希望保存 `.cfip/` 的可写、可执行工作目录运行。POSIX 安装器支持 sh/bash/dash/ash，需要 curl 或 wget、unzip、SHA-256 工具：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.sh -o edgepick-install.sh
+sh edgepick-install.sh --version v0.1.0-rc.1 --start
+./bin/edgepick
+```
+
+Windows PowerShell：
+
+```powershell
+Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.ps1 -OutFile edgepick-install.ps1
+./edgepick-install.ps1 -Version v0.1.0-rc.1 -Start
+./bin/edgepick.exe
+```
+
+也可下载对应 ZIP，解压后运行 `bin/edgepick` 或 `bin/edgepick.exe`。Android arm64 使用 `android-arm64-termux` 包，不能用 Linux arm64 包；在 Termux 私有目录或 root 可执行目录运行，不能放在通常禁止执行的共享存储。
+
+打开 `http://设备IP:19199`。首次启动显示 Bootstrap Code，在页面设置管理 Token，然后填写自己的 edgetunnel HOST、UUID 和 WS 路径。后台启动后重新执行 `edgepick start` 可查看初始化码。端口占用会明确失败，不随机改端口。
+
+配置位于 `.cfip/config.json`；UUID 是只写管理字段，管理 Token 不用于订阅链接。官方与中转结果独立保存，兼容导出为 `.cfip/ip_test.txt`。手机 APP 应使用可访问的局域网或公开地址，不能使用其他设备的 `127.0.0.1`。
+
+## 使用与更新
+
+```sh
+./bin/edgepick optimize --profile official --publish
+./bin/edgepick optimize --profile relay
+./bin/edgepick subscriptions generate official
+./bin/edgepick subscriptions urls official --base-url http://设备IP:19199
+./bin/edgepick update check
+./bin/edgepick update install --version v0.1.0-rc.1
+./bin/edgepick stop
+```
+
+无参数在终端进入菜单。网页可管理来源、端口、定时计划、订阅、Token 和更新。`update` 默认查稳定版；指定版本可检查预发布，仅安装比当前版本新的版本。运行中的服务请使用更新器，重新运行安装器会要求先停止服务。默认不安装系统启动项，Linux/Termux/Windows/macOS 的持久运行需按实际环境配置，并保留相同的绝对数据目录。
+
+`/sub?token=订阅密钥` 按客户端 UA 选择格式，也可显式 `format=clash|singbox|v2ray|vless`。普通旧版 Clash 不支持 VLESS，请使用 Mihomo/Clash Meta。所有格式在本机生成，不调用第三方订阅转换服务。
 
 ## 从源码运行
 
@@ -19,14 +59,14 @@ Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 ```sh
 npm ci --prefix web
 npm --prefix web run build
-go run ./cmd/edgepick
+go run ./cmd/edgepick serve
 ```
 
 默认在 `0.0.0.0:19199` 提供管理页面，数据写入当前目录 `.cfip/`。首次启动的 Bootstrap Code 会打印在终端；后台运行时可用 `edgepick start` 查看初始化码。当前测速和订阅发布需要有效的网络来源及用户自己的 HOST、UUID；项目不提供可用节点或凭据。
 
-可用终端命令：`serve`、`start`、`stop`、`restart`、`status`、`optimize`、`results`、`subscriptions`、`schedule`、`config` 和 `auth reset`。具体参数见 `edgepick help`。
+可用终端命令：`serve`、`start`、`stop`、`restart`、`status`、`optimize`、`results`、`subscriptions`、`schedule`、`update`、`config` 和 `auth reset`。具体参数见 `edgepick help`。
 
-当前没有已验证的平台 Release、安装器或自更新功能。跨平台构建结果不等于对应设备的运行验证。
+固定版本配置校验覆盖 Mihomo 1.19.34 和 sing-box 1.14.7。CI 包含 Chromium/WebKit、Linux/Windows/macOS 原生冒烟及更新回滚；Termux 已在 Android arm64 实际运行。Linux ARM、Windows arm64、root/Magisk/KernelSU 尚需对应设备验证，未验证的 APP 不能宣称导入成功。WS Upgrade 校验不是 UUID 的完整 VLESS 握手；项目不提供 HOST、UUID 或可用节点。二进制当前未签名/公证。
 
 ## 参考
 

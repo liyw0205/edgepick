@@ -20,6 +20,25 @@ import (
 func (s *Server) taskAPI(w http.ResponseWriter, r *http.Request) bool {
 	path := r.URL.Path
 	switch {
+	case path == "/api/overview" && r.Method == "GET":
+		profile := s.App.Config().Optimization.ActiveProfile
+		out := map[string]any{"profileId": profile, "resultCount": 0}
+		if snapshot, err := s.App.Jobs.Results(profile, ""); err == nil {
+			out["resultCount"] = len(snapshot.Results)
+			out["finishedAt"] = snapshot.FinishedAt
+			if len(snapshot.Results) > 0 {
+				out["bestTcpMeanMs"] = snapshot.Results[0].TCPMeanMs
+			}
+		}
+		for _, schedule := range s.App.Scheduler.List() {
+			if schedule.Enabled {
+				if previous, ok := out["nextAt"].(time.Time); !ok || schedule.NextAt.Before(previous) {
+					out["nextAt"] = schedule.NextAt
+				}
+			}
+		}
+		respond(w, 200, out)
+		return true
 	case path == "/api/jobs" && r.Method == "GET":
 		respond(w, 200, map[string]any{"items": s.App.Jobs.List()})
 		return true
