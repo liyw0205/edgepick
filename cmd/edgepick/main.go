@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"os"
@@ -20,7 +19,6 @@ import (
 	_ "time/tzdata"
 
 	"github.com/liyw0205/edgepick/internal/app"
-	"github.com/liyw0205/edgepick/internal/config"
 	"github.com/liyw0205/edgepick/internal/server"
 	"github.com/liyw0205/edgepick/internal/service"
 	"github.com/liyw0205/edgepick/internal/updater"
@@ -128,57 +126,7 @@ func run(args []string) error {
 		}
 		return err
 	case "config":
-		if len(rest) > 1 && rest[1] == "example" {
-			return json.NewEncoder(os.Stdout).Encode(config.Default())
-		}
-		c, err := service.Start(dir)
-		if err != nil {
-			return err
-		}
-		b, err := c.Request("GET", "/api/config", nil)
-		if err != nil {
-			return err
-		}
-		if len(rest) == 1 || rest[1] == "show" {
-			pretty(b)
-			return nil
-		}
-		if len(rest) < 3 || rest[1] != "set" {
-			return errors.New("usage: config show | config set <key> <value|->")
-		}
-		var v any
-		value := ""
-		if len(rest) > 3 {
-			value = rest[3]
-		} else {
-			return errors.New("missing configuration value")
-		}
-		if value == "-" {
-			raw, err := io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
-			if err != nil {
-				return err
-			}
-			value = strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
-		}
-		if json.Unmarshal([]byte(value), &v) != nil {
-			v = value
-		}
-		var cfg map[string]any
-		_ = json.Unmarshal(b, &cfg)
-		patch := map[string]any{"revision": cfg["revision"]}
-		child := patch
-		keys := strings.Split(rest[2], ".")
-		for _, k := range keys[:len(keys)-1] {
-			next := map[string]any{}
-			child[k] = next
-			child = next
-		}
-		child[keys[len(keys)-1]] = v
-		out, err := c.Request("PATCH", "/api/config", patch)
-		if err == nil {
-			pretty(out)
-		}
-		return err
+		return configCommand(dir, rest[1:])
 	case "auth":
 		if len(rest) != 2 || rest[1] != "reset" {
 			return errors.New("usage: auth reset")
@@ -197,7 +145,7 @@ func run(args []string) error {
 	}
 }
 func help() {
-	fmt.Println("EdgePick " + version + "\n\nUsage: edgepick [--data-dir PATH] [--no-color] <command>\n\n  serve                 前台运行\n  start|stop|restart     后台服务管理\n  status                服务状态\n  optimize              优选；--profile official|relay --publish --json\n  results               导出；--profile official|relay --format txt|csv|json\n  subscriptions         generate|urls ID；--base-url http://IP:19199\n  schedule              list|add|enable|disable|remove\n  update                check|install|status；--version TAG\n  config show|example   查看脱敏配置 / 默认模板\n  config set KEY VALUE  修改配置；VALUE 为 - 时读取标准输入\n  auth reset            重置管理 Token\n  version               版本信息\n\n无参数且有终端时进入中文菜单。默认端口 19199，数据目录 $PWD/.cfip。")
+	fmt.Println("EdgePick " + version + "\n\nUsage: edgepick [--data-dir PATH] [--no-color] <command>\n\n  serve                 前台运行\n  start|stop|restart     后台服务管理\n  status                服务状态\n  optimize              优选；--profile official|relay --publish --json\n  results               导出；--profile official|relay --format txt|csv|json\n  subscriptions         generate|urls ID；--base-url http://IP:19199\n  schedule              list|add|run|enable|disable|remove\n  update                check|install|status；--version TAG\n  config show|example   查看脱敏配置 / 默认模板\n  config set KEY VALUE  修改配置；VALUE 为 - 时读取标准输入\n  auth reset            重置管理 Token\n  version               版本信息\n\n无参数且有终端时进入中文菜单。默认端口 19199，数据目录 $PWD/.cfip。")
 }
 func pretty(b []byte) {
 	var v any
@@ -364,7 +312,7 @@ func menu(dir string, noColor bool) error {
 			}
 			actionErr = operation(dir, args)
 		case "11":
-			fmt.Print("操作 (list/add/enable/disable/remove): ")
+			fmt.Print("操作 (list/add/run/enable/disable/remove): ")
 			v, _ := reader.ReadString('\n')
 			v = strings.TrimSpace(v)
 			args := []string{"schedule", v}

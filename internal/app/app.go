@@ -43,6 +43,14 @@ type App struct {
 }
 
 func Open(dir, version string, target ...string) (*App, error) {
+	return open(dir, version, true, target...)
+}
+
+// OpenIdle shares configuration validation without starting background schedules.
+func OpenIdle(dir, version string, target ...string) (*App, error) {
+	return open(dir, version, false, target...)
+}
+func open(dir, version string, runScheduler bool, target ...string) (*App, error) {
 	s, err := store.Open(dir)
 	if err != nil {
 		return nil, err
@@ -121,7 +129,9 @@ func Open(dir, version string, target ...string) (*App, error) {
 		return nil, err
 	}
 	a.Scheduler.Paused = a.Updater.Busy
-	a.Scheduler.Run()
+	if runScheduler {
+		a.Scheduler.Run()
+	}
 	ok = true
 	return a, nil
 }

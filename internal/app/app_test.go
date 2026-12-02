@@ -4,9 +4,45 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/liyw0205/edgepick/internal/config"
+	"github.com/liyw0205/edgepick/internal/scheduler"
+	"github.com/liyw0205/edgepick/internal/store"
 )
+
+func TestOpenIdleDoesNotRunOverdueSchedules(t *testing.T) {
+	dir := t.TempDir()
+	s, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := config.Default()
+	for i := range c.Sources {
+		c.Sources[i].Enabled = false
+	}
+	if err := s.WriteJSON("config.json", c); err != nil {
+		t.Fatal(err)
+	}
+	items := []scheduler.Schedule{{ID: "overdue", Name: "overdue", Enabled: true, ProfileID: "official", Kind: "interval", IntervalMinutes: 1, Timezone: "UTC", Revision: 1, NextAt: time.Now().Add(-time.Hour)}}
+	if err := s.WriteJSON("state/schedules.json", items); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	a, err := OpenIdle(dir, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if _, _, err := a.PatchConfig(map[string]any{"revision": float64(1), "server": map[string]any{"port": 19200}}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	item := a.Scheduler.List()[0]
+	if item.LastAt != nil || !item.NextAt.Equal(items[0].NextAt) || a.Jobs.Active() != "" {
+		t.Fatal("opening configuration ran an overdue schedule")
+	}
+}
 
 func TestPublicConfigRedactsSourcesAndPatchPreservesContent(t *testing.T) {
 	a, err := Open(t.TempDir(), "test")

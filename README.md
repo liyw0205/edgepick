@@ -34,6 +34,8 @@ Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scrip
 
 打开 `http://设备IP:19199`。首次启动显示 Bootstrap Code，在页面设置管理 Token，然后填写自己的 edgetunnel HOST、UUID 和 WS 路径。后台启动后重新执行 `edgepick start` 可查看初始化码。端口占用会明确失败，不随机改端口。
 
+修改端口可运行 `./bin/edgepick config set server.port 19200`，服务未启动或原端口被占用时也可修改；已运行的服务需要 `./bin/edgepick restart` 才应用监听地址变更。终端菜单也提供配置入口。
+
 配置位于 `.cfip/config.json`；UUID 是只写管理字段，管理 Token 不用于订阅链接。官方与中转结果独立保存，兼容导出为 `.cfip/ip_test.txt`。手机 APP 应使用可访问的局域网或公开地址，不能使用其他设备的 `127.0.0.1`。
 
 ## 使用与更新

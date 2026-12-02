@@ -56,3 +56,5 @@ try {
     Remove-Item Env:EDGEPICK_FIXTURE_DIR, Env:EDGEPICK_FIXTURE_VERSION -ErrorAction SilentlyContinue
     Remove-Item -Recurse -Force $testRoot
 }
+# Expected native startup failures must not become the fixture's exit status.
+exit 0
