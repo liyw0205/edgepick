@@ -236,7 +236,15 @@ func serve(dir string) error {
 		listener.Close()
 		return err
 	}
-	defer func() { _ = a.Close(); closed = true; _ = os.Remove(a.Store.Path("instance.json")) }()
+	defer func() {
+		if err := service.RemoveInstance(a.Store.Dir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if err := a.Close(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		closed = true
+	}()
 	if a.Bootstrap != "" {
 		fmt.Println("首次设置 Bootstrap Code:", a.Bootstrap)
 	}

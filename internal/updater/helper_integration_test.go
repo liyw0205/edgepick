@@ -95,7 +95,7 @@ func fixtureServe(dir string) error {
 		listener.Close()
 		return err
 	}
-	defer os.Remove(a.Store.Path("instance.json"))
+	defer service.RemoveInstance(a.Store.Dir)
 	h := &http.Server{Handler: server.New(a, fstest.MapFS{"index.html": {Data: []byte("EdgePick")}}), ReadHeaderTimeout: time.Second}
 	done := make(chan error, 1)
 	go func() { done <- h.Serve(listener) }()

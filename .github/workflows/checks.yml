@@ -64,6 +64,7 @@ jobs:
       - run: go test ./...
       - run: go vet ./...
       - run: go test -race ./internal/...
+      - run: sh scripts/check-clients.sh
       - name: Verify repository boundaries
         run: |
           set -eu
@@ -129,6 +130,9 @@ jobs:
           name: edgepick-${{ matrix.target }}
           path: smoke-assets
       - run: go run ./scripts/smoke --archive smoke-assets/edgepick-${{ matrix.target }}.zip
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/test-install.ps1 -Archive smoke-assets/edgepick-${{ matrix.target }}.zip
       - uses: actions/download-artifact@v4
         with:
           name: embedded-web

@@ -30,7 +30,7 @@ func main() {
 		os.Exit(1)
 	}
 }
-func run(archive string) error {
+func run(archive string) (result error) {
 	tmp, err := os.MkdirTemp("", "edgepick-native-smoke-")
 	if err != nil {
 		return err
@@ -70,6 +70,23 @@ func run(archive string) error {
 		exe += ".exe"
 	}
 	dataDir := filepath.Join(tmp, "workspace", ".cfip")
+	defer func() {
+		if result != nil {
+			log, _ := os.ReadFile(filepath.Join(dataDir, "logs", "server.log"))
+			for _, line := range strings.Split(string(log), "\n") {
+				if !strings.Contains(line, "Bootstrap Code") {
+					fmt.Fprintln(os.Stderr, line)
+				}
+			}
+			if b, e := os.ReadFile(filepath.Join(dataDir, "instance.json")); e == nil {
+				var inst struct {
+					PID int `json:"pid"`
+				}
+				_ = json.Unmarshal(b, &inst)
+				fmt.Fprintln(os.Stderr, "Instance record still exists; PID:", inst.PID)
+			}
+		}
+	}()
 	command := func(args ...string) ([]byte, error) {
 		cmd := exec.Command(exe, append([]string{"--data-dir", dataDir}, args...)...)
 		cmd.Dir = tmp

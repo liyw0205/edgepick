@@ -111,6 +111,19 @@ func Start(dir string) (*Client, error) {
 
 func Detach(cmd *exec.Cmd) { detach(cmd) }
 
+// Remove the record while the caller still owns the directory lock.
+func RemoveInstance(dir string) error {
+	var err error
+	for n := 0; n < 50; n++ {
+		err = os.Remove(filepath.Join(dir, "instance.json"))
+		if err == nil || errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return fmt.Errorf("remove instance record: %w", err)
+}
+
 func StartExecutable(dir, executable string) (*Client, error) {
 	if c, err := Connect(dir); err == nil {
 		return c, nil
