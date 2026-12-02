@@ -7,6 +7,7 @@ const config = {
   optimization: { activeProfile: 'official', workers: 64, samples: 3, connectTimeoutMs: 2000, probeTimeoutMs: 5000, topN: 50, maxLossPercent: 0, sortMetric: 'tcpMeanMs', verifyWsBeforePublish: true, candidateLimitPerFamily: 8192 },
   profiles: { official: { family: 'ipv4', httpPorts: [], httpsPorts: [443, 8443], sourceIds: ['official-v4', 'official-v6'], respectDeclaredPorts: true }, relay: { family: 'ipv4', httpPorts: [], httpsPorts: [443, 8443], sourceIds: ['builtin-relay'], respectDeclaredPorts: true } },
   sources: [],
+  update: {channel:'auto',source:'direct',customPrefix:''},
 }
 
 test.beforeEach(async ({ page }) => {
@@ -20,12 +21,15 @@ test.beforeEach(async ({ page }) => {
     if (path === 'config') return request.method() === 'PATCH' ? json({ config, restartRequired: false }) : json(config)
     if (path === 'jobs') return json({ items: [] })
     if (path === 'overview') return json({ resultCount:0 })
-    if (path.startsWith('results')) return json({ items: [{ip:'2001:db8:1234:5678:abcd:ef12:3456:789a',port:8443,scheme:'https',tcpMeanMs:20,lossPercent:0,colo:'HKG',wsVerified:true}], history: [], total: 1 })
+    if (path.startsWith('results')) return json({ items: [{ip:'2001:db8:1234:5678:abcd:ef12:3456:789a',port:8443,scheme:'https',tcpMeanMs:20,lossPercent:0,colo:'HKG',region:'中国香港',source:'official',wsVerified:true}], history: [], total: 1 })
     if (path === 'subscriptions') return json({ items: [{ id: 'official', name: 'EdgePick official', profileIds: ['official'], family: 'dual', scheme: 'all', nodeLimit: 50, revision: 1, nodeCount: 0, currentRevision: '' }] })
     if (path === 'clients') return json({ items: [] })
     if (path === 'sources') return json({ items: [] })
     if (path === 'schedules') return json({ items: [] })
     if (path === 'update/state') return json({})
+    if (path === 'update/sources') return json({items:[{id:'direct',name:'GitHub 直连'},{id:'gh-proxy',name:'gh-proxy.com'},{id:'custom',name:'自定义加速源'}]})
+    if (path === 'update/sources/test') return json({id:request.postDataJSON().source,ok:true,metadataOK:true,latencyMs:40})
+    if (path === 'update/releases') return json({items:[{tag_name:'v0.2.0',body:'Fixture release notes',published_at:'2026-12-02T00:00:00Z',prerelease:false}]})
     if (path === 'update') return json({ current:'v0.1.0',latest:'v0.2.0',target:'linux-amd64',available:true,installable:true,notes:'Fixture release notes',state:{} })
     if (path === 'events') return route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': fixture\n\n' })
     return json({ error: { message: `unhandled fixture route ${path}` } }, 404)
@@ -157,8 +161,81 @@ test('subscription links require successful first publication and preserve later
   await expect(page.getByTitle('复制 V2Ray Base64')).toHaveCount(0)
   await page.getByRole('button', {name:'生成并获取链接'}).click()
   await expect(page.getByTitle('复制 V2Ray Base64')).toBeVisible()
+  const addressDialog=page.getByRole('dialog',{name:'订阅地址',exact:true})
+  await expect(addressDialog).toBeVisible()
   expect(calls).toEqual(['generate','generate','links'])
+  await addressDialog.getByTitle('关闭',{exact:true}).click()
   await page.getByRole('button', {name:'获取链接',exact:true}).click()
   await expect.poll(() => linkRequests).toBe(2)
   expect(attempts).toBe(2)
 })
+
+for (const width of [320,390,1440]) {
+  test(`subscription naming, link and node dialogs at ${width}px`,async({page},testInfo)=>{
+    await page.setViewportSize({width,height:800})
+    const item={id:'official',name:'测试订阅',profileIds:['official'],family:'dual',scheme:'all',nodeLimit:50,nodeCount:2,currentRevision:'published',nameTemplate:'{source}#{name}#{region}#{ip}#{latency}',revision:2}
+    const nodes=[{name:'official#测试订阅#中国香港#192.0.2.1#12.34ms',address:'192.0.2.1',port:443,source:'official',region:'中国香港',latencyMs:12.34,tls:true,host:'worker.example.com',path:'/ws',serverName:'worker.example.com'},{name:'relay#测试订阅#日本东京#2001:db8::1#20.00ms',address:'2001:db8::1',port:8443,source:'relay',region:'日本东京',latencyMs:20,tls:true,host:'worker.example.com',path:'/ws',serverName:'worker.example.com'}]
+    await page.route('**/api/subscriptions',route=>route.fulfill({json:{items:[item]}}))
+    await page.route('**/api/subscriptions/official',route=>{const body=route.request().postDataJSON();expect(body.nameTemplate).toBe('{region}#{ip}#{latency}');item.nameTemplate=body.nameTemplate;return route.fulfill({json:item})})
+    await page.route('**/api/subscriptions/official/nodes',route=>route.fulfill({json:{items:nodes,revision:'published'}}))
+    await page.route('**/api/subscriptions/official/links',route=>route.fulfill({json:{links:Object.fromEntries(['sub','v2ray','clash','singbox','vless'].map(f=>[f,'http://panel.example:19199/'+f+'?token='+ 'a'.repeat(64)]))}}))
+    await page.goto('/subscriptions')
+    await page.getByLabel('Token',{exact:true}).fill('fixture8');await page.getByLabel('确认 Token').fill('fixture8');await page.getByRole('button',{name:'保存并进入'}).click()
+    await page.getByRole('button',{name:'编辑配置'}).click()
+    const editor=page.getByRole('dialog',{name:'编辑订阅配置'})
+    await expect(editor.getByLabel('节点名格式',{exact:true})).toHaveValue(item.nameTemplate)
+    await editor.getByLabel('节点名格式',{exact:true}).fill('{region}#{ip}#{latency}')
+    await expect(editor.locator('output')).toHaveText('中国香港#192.0.2.1#12.34ms')
+    await editor.getByRole('button',{name:'保存配置'}).click();await expect(editor).toHaveCount(0)
+    const initialHeight=await page.evaluate(()=>document.documentElement.scrollHeight)
+    await page.getByRole('button',{name:'获取链接',exact:true}).click()
+    const links=page.getByRole('dialog',{name:'订阅地址',exact:true});await expect(links).toBeVisible()
+    expect(await page.evaluate(()=>document.documentElement.scrollHeight)).toBe(initialHeight)
+    await expect(links.getByLabel('V2Ray Base64 链接')).toHaveValue(/\/v2ray\?token=/)
+    await links.getByTitle('自动识别 /sub 二维码').click()
+    const qr=page.getByRole('dialog',{name:'订阅链接',exact:true});await expect(qr.locator('img')).toBeVisible()
+    await qr.getByTitle('关闭',{exact:true}).click();await expect(links).toBeVisible()
+    await links.getByTitle('复制 V2Ray Base64').click();await expect(links.getByRole('status')).toBeInViewport()
+    await links.getByTitle('关闭',{exact:true}).click()
+    await page.getByRole('button',{name:'订阅节点',exact:true}).click()
+    const list=page.getByRole('dialog',{name:'订阅节点',exact:true});await expect(list.getByRole('listitem')).toHaveCount(2)
+    await list.getByRole('button',{name:nodes[1].name+' 日本东京 · 20.00 ms'}).click()
+    await expect(list.locator('.node-details')).toContainText('relay');await expect(list.locator('.node-details')).toContainText('8443')
+    await list.getByLabel('筛选节点').fill('中国香港');await expect(list.getByRole('listitem')).toHaveCount(1)
+    expect(await list.evaluate(el=>el.scrollWidth>el.clientWidth)).toBe(false)
+    await page.screenshot({path:testInfo.outputPath(`nodes-${width}.png`)})
+  })
+
+  test(`update source tests, settings and release dialogs at ${width}px`,async({page},testInfo)=>{
+    await page.setViewportSize({width,height:800})
+    let savedConfig=structuredClone(config)
+    let requests:string[]=[]
+    await page.route('**/api/config',route=>{
+      if(route.request().method()==='PATCH'){const body=route.request().postDataJSON();savedConfig={...savedConfig,revision:2,update:body.update};return route.fulfill({json:{config:savedConfig}})}
+      return route.fulfill({json:savedConfig})
+    })
+    await page.route('**/api/update/sources/test',route=>{const id=route.request().postDataJSON().source;requests.push(id);return route.fulfill({json:{id,ok:id!=='direct',metadataOK:id!=='custom',latencyMs:25,error:id==='direct'?'网络不可达':''}})})
+    await page.goto('/update');await page.getByLabel('Token',{exact:true}).fill('fixture8');await page.getByLabel('确认 Token').fill('fixture8');await page.getByRole('button',{name:'保存并进入'}).click()
+    await page.getByRole('button',{name:'加速源设置'}).click()
+    const dialog=page.getByRole('dialog',{name:'加速源设置'})
+    await dialog.getByLabel('更新通道').selectOption('prerelease')
+    await dialog.getByLabel('自定义加速源',{exact:true}).fill('https://mirror.example/{url}')
+    await dialog.getByRole('button',{name:'批量测速'}).click()
+    await expect(dialog.getByRole('status')).toContainText('测速完成')
+    expect(requests.sort()).toEqual(['custom','direct','gh-proxy'])
+    await expect(dialog).toContainText('网络不可达')
+    await dialog.getByRole('radio',{name:/gh-proxy.com/}).check()
+    expect(await dialog.evaluate(el=>el.scrollWidth>el.clientWidth)).toBe(false)
+    await page.screenshot({path:testInfo.outputPath(`sources-${width}.png`)})
+    await dialog.getByRole('button',{name:'保存配置'}).click();await expect(dialog).toHaveCount(0)
+    expect(savedConfig.update.source).toBe('gh-proxy');expect(savedConfig.update.channel).toBe('prerelease')
+    await page.getByRole('button',{name:'版本列表'}).click()
+    const releases=page.getByRole('dialog',{name:'版本列表'});await expect(releases).toContainText('v0.2.0')
+    await releases.getByRole('button',{name:'更新日志'}).click()
+    const notes=page.getByRole('dialog',{name:'v0.2.0 更新日志'});await expect(notes).toContainText('Fixture release notes')
+    await notes.getByTitle('关闭',{exact:true}).click();await releases.getByRole('button',{name:'选择版本'}).click()
+    await expect(page.getByLabel('指定版本')).toHaveValue('v0.2.0')
+    await expect(page.getByRole('button',{name:'安装 v0.2.0'})).toBeVisible()
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth)).toBe(false)
+  })
+}

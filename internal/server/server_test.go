@@ -165,6 +165,22 @@ func TestSubscriptionProtocolRoutes(t *testing.T) {
 	u, _ := url.Parse(links["sub"])
 	key := u.Query().Get("token")
 	h := New(a, fstest.MapFS{"index.html": {Data: []byte("EdgePick")}})
+	for _, path := range []string{"/api/results?profile=official", "/api/subscriptions/official/nodes", "/api/update/sources"} {
+		r := httptest.NewRequest("GET", path, nil)
+		r.RemoteAddr = "127.0.0.1:1234"
+		r.Header.Set("X-EdgePick-Control", a.ControlKey)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 200 {
+			t.Fatalf("management %s: %d %s", path, w.Code, w.Body)
+		}
+		if strings.Contains(w.Body.String(), c.Edgetunnel.UUID) {
+			t.Fatal("management details leaked UUID")
+		}
+		if path != "/api/update/sources" && (!strings.Contains(w.Body.String(), "中国香港") || !strings.Contains(w.Body.String(), `"source":"official"`)) {
+			t.Fatalf("missing localized metadata: %s", w.Body)
+		}
+	}
 	request := func(method, target, ua, etag string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, target, nil)
 		r.RemoteAddr = "192.0.2.10:1234"

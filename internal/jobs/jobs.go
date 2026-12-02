@@ -15,6 +15,7 @@ import (
 	"github.com/liyw0205/edgepick/internal/model"
 	"github.com/liyw0205/edgepick/internal/optimizer"
 	"github.com/liyw0205/edgepick/internal/probe"
+	"github.com/liyw0205/edgepick/internal/region"
 	"github.com/liyw0205/edgepick/internal/source"
 	"github.com/liyw0205/edgepick/internal/store"
 )
@@ -305,6 +306,10 @@ func (m *Manager) run(ctx context.Context, c config.Config, j Job) {
 		return
 	}
 	m.edit(j.ID, func(job *Job) { job.Stage = "publish" })
+	for i := range results {
+		results[i].Region = region.Name(results[i].Colo)
+		results[i].Source = j.ProfileID
+	}
 	snapshot := model.Snapshot{RunID: j.ID, ProfileID: j.ProfileID, ConfigRevision: c.Revision, StartedAt: j.StartedAt, FinishedAt: time.Now().UTC(), Seed: seed, Total: len(candidates), Results: results, Warnings: warnings}
 	if err = m.publish(ctx, snapshot); err != nil {
 		m.finish(j.ID, err, 0)
@@ -368,6 +373,10 @@ func (m *Manager) Results(profile, runID string) (model.Snapshot, error) {
 	}
 	var snapshot model.Snapshot
 	err := m.store.ReadJSON(filepath.Join("results", profile, runID, "snapshot.json"), &snapshot)
+	for i := range snapshot.Results {
+		snapshot.Results[i].Region = region.Name(snapshot.Results[i].Colo)
+		snapshot.Results[i].Source = profile
+	}
 	return snapshot, err
 }
 func (m *Manager) History(profile string) []string {

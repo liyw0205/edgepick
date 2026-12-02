@@ -82,7 +82,12 @@ func run() error {
 	a.Jobs.Probe = p.Probe
 	a.Subscriptions.Verify = p.VerifyWS
 	releases := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(updater.Release{Tag: "v0.2.0", Notes: "Fixture release"})
+		release := updater.Release{Tag: "v0.2.0", Notes: "Fixture release"}
+		if strings.HasSuffix(r.URL.Path, "/releases") {
+			_ = json.NewEncoder(w).Encode([]updater.Release{release})
+		} else {
+			_ = json.NewEncoder(w).Encode(release)
+		}
 	}))
 	defer releases.Close()
 	a.Updater.Source = updater.Source{APIBase: releases.URL, AllowURL: func(raw string) bool { return strings.HasPrefix(raw, releases.URL+"/") }}

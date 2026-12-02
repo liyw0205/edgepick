@@ -19,12 +19,14 @@ import (
 	"github.com/liyw0205/edgepick/internal/config"
 	"github.com/liyw0205/edgepick/internal/model"
 	"github.com/liyw0205/edgepick/internal/probe"
+	"github.com/liyw0205/edgepick/internal/region"
 	"github.com/liyw0205/edgepick/internal/store"
 )
 
 type Subscription struct {
 	ID              string     `json:"id"`
 	Name            string     `json:"name"`
+	NameTemplate    string     `json:"nameTemplate"`
 	ProfileIDs      []string   `json:"profileIds"`
 	Family          string     `json:"family"`
 	Scheme          string     `json:"scheme"`
@@ -57,7 +59,7 @@ func Open(s *store.Store, results func(string, string) (model.Snapshot, error)) 
 	m := &Manager{store: s, Results: results, Verify: (probe.Prober{}).VerifyWS}
 	if err := s.ReadJSON("state/subscriptions.json", &m.items); errors.Is(err, os.ErrNotExist) {
 		for _, id := range []string{"official", "relay"} {
-			m.items = append(m.items, Subscription{ID: id, Name: "EdgePick " + id, ProfileIDs: []string{id}, Family: "dual", Scheme: "all", NodeLimit: 50, Revision: 1, Key: store.Secret()})
+			m.items = append(m.items, Subscription{ID: id, Name: "EdgePick " + id, NameTemplate: DefaultNameTemplate, ProfileIDs: []string{id}, Family: "dual", Scheme: "all", NodeLimit: 50, Revision: 1, Key: store.Secret()})
 		}
 		if err = m.persist(); err != nil {
 			return nil, err
@@ -69,6 +71,9 @@ func Open(s *store.Store, results func(string, string) (model.Snapshot, error)) 
 }
 func (m *Manager) persist() error { return m.store.WriteJSON("state/subscriptions.json", m.items) }
 func cloneItem(s Subscription, secret bool) Subscription {
+	if s.NameTemplate == "" {
+		s.NameTemplate = DefaultNameTemplate
+	}
 	s.ProfileIDs = append([]string{}, s.ProfileIDs...)
 	if !secret {
 		s.Key = ""
@@ -85,6 +90,9 @@ func (m *Manager) List() []Subscription {
 	return out
 }
 func valid(s Subscription) error {
+	if err := validateTemplate(s.NameTemplate); err != nil {
+		return err
+	}
 	if !regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`).MatchString(s.ID) || len(s.Name) < 1 || len(s.Name) > 128 || strings.ContainsAny(s.Name, "\r\n\x00") || s.NodeLimit < 1 || s.NodeLimit > 1000 {
 		return errors.New("invalid subscription ID, name or node limit")
 	}
@@ -107,6 +115,9 @@ func valid(s Subscription) error {
 	return nil
 }
 func (m *Manager) Save(s Subscription, create bool) (Subscription, error) {
+	if s.NameTemplate == "" {
+		s.NameTemplate = DefaultNameTemplate
+	}
 	if err := valid(s); err != nil {
 		return Subscription{}, err
 	}
@@ -270,6 +281,8 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (Sub
 			return s, fmt.Errorf("no saved results for %s", profile)
 		}
 		for _, r := range snapshot.Results {
+			r.Source = profile
+			r.Region = region.Name(r.Colo)
 			if !r.TraceVerified || s.Family == "ipv4" && !r.IP.Is4() || s.Family == "ipv6" && !r.IP.Is6() || s.Scheme != "all" && s.Scheme != r.Scheme {
 				continue
 			}
@@ -324,6 +337,7 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (Sub
 		return s, ctx.Err()
 	}
 	seen := map[string]bool{}
+	names := map[string]bool{"EdgePick": true, "Auto": true, "direct": true}
 	nodes := []Node{}
 	selected := []model.Result{}
 	sni := c.Edgetunnel.ServerName
@@ -336,7 +350,13 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (Sub
 			continue
 		}
 		seen[ip] = true
-		nodes = append(nodes, Node{Name: fmt.Sprintf("%s-%s-%s-%d", s.Name, r.Colo, ip, r.Port), Address: ip, Port: r.Port, UUID: c.Edgetunnel.UUID, TLS: r.Scheme == "https", ServerName: sni, Host: c.Edgetunnel.Host, Path: c.Edgetunnel.WSPath})
+		baseName := nodeName(s, r, len(nodes)+1)
+		name := baseName
+		for suffix := 2; names[name]; suffix++ {
+			name = fmt.Sprintf("%s#%d", baseName, suffix)
+		}
+		names[name] = true
+		nodes = append(nodes, Node{Name: name, Address: ip, Port: r.Port, UUID: c.Edgetunnel.UUID, TLS: r.Scheme == "https", ServerName: sni, Host: c.Edgetunnel.Host, Path: c.Edgetunnel.WSPath, Source: r.Source, Region: r.Region, Latency: r.TCPMeanMs})
 		selected = append(selected, r)
 		if len(nodes) >= s.NodeLimit {
 			break

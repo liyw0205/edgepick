@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/liyw0205/edgepick/internal/store"
+	"github.com/liyw0205/edgepick/internal/updater"
 )
 
 type Server struct {
@@ -61,12 +62,14 @@ type Config struct {
 	Optimization  Optimization       `json:"optimization"`
 	Profiles      map[string]Profile `json:"profiles"`
 	Sources       []Source           `json:"sources"`
+	Update        updater.Settings   `json:"update"`
 }
 
 func Default() Config {
 	return Config{
 		SchemaVersion: 1, Revision: 1, Server: Server{Bind: "0.0.0.0", Port: 19199},
 		Edgetunnel:   Edgetunnel{WSPath: "/"},
+		Update:       updater.Settings{Channel: "auto", Source: "direct"},
 		Optimization: Optimization{ActiveProfile: "official", Workers: 64, Samples: 3, ConnectTimeoutMs: 2000, ProbeTimeoutMs: 5000, TopN: 50, SortMetric: "tcpMeanMs", VerifyWSBeforePublish: true, CandidateLimitPerFamily: 8192},
 		Profiles: map[string]Profile{
 			"official": {Family: "ipv4", HTTPPorts: []int{}, HTTPSPorts: []int{443, 8443}, SourceIDs: []string{"official-v4", "official-v6"}, RespectDeclaredPorts: true},
@@ -102,6 +105,9 @@ func (c Config) Clone() Config {
 func (s Server) Address() string { return net.JoinHostPort(s.Bind, strconv.Itoa(s.Port)) }
 
 func (c Config) Validate() error {
+	if _, err := c.Update.Resolve(); err != nil {
+		return err
+	}
 	if c.SchemaVersion != 1 {
 		return errors.New("unsupported configuration schema")
 	}

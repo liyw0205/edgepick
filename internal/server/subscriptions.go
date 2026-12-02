@@ -80,6 +80,15 @@ func (s *Server) subscriptionAPI(w http.ResponseWriter, r *http.Request) bool {
 	rest := strings.TrimPrefix(path, "/api/subscriptions/")
 	parts := strings.Split(rest, "/")
 	id := parts[0]
+	if len(parts) == 2 && parts[1] == "nodes" && r.Method == "GET" {
+		items, revision, err := s.App.Subscriptions.Nodes(id)
+		if err != nil {
+			fail(w, 404, "subscription", err.Error())
+		} else {
+			respond(w, 200, map[string]any{"items": items, "revision": revision})
+		}
+		return true
+	}
 	if len(parts) == 1 && r.Method == "PATCH" {
 		var body subscription.Subscription
 		if !decode(w, r, &body) {

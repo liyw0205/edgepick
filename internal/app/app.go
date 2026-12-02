@@ -151,7 +151,7 @@ func (a *App) StartUpdate(tag string, revision int64) (updater.State, error) {
 	if a.config.Server != a.ListeningServer {
 		return updater.State{}, errors.New("restart the service to apply listener changes before updating")
 	}
-	return a.Updater.Install(tag)
+	return a.Updater.Install(tag, a.config.Update)
 }
 func (a *App) RequestShutdown() { a.shutdownOnce.Do(func() { close(a.Shutdown) }) }
 func (a *App) CheckControl(key string) bool {

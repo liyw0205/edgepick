@@ -1,6 +1,11 @@
 {
   "schemaVersion": 1,
   "revision": 1,
+  "update": {
+    "channel": "auto",
+    "source": "direct",
+    "customPrefix": ""
+  },
   "server": {
     "bind": "0.0.0.0",
     "port": 19199

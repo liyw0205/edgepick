@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 
@@ -30,18 +31,21 @@ type Asset struct {
 	Size int64  `json:"size"`
 }
 type Release struct {
-	Tag        string  `json:"tag_name"`
-	Draft      bool    `json:"draft"`
-	Prerelease bool    `json:"prerelease"`
-	Notes      string  `json:"body"`
-	URL        string  `json:"html_url"`
-	Assets     []Asset `json:"assets"`
+	Tag         string    `json:"tag_name"`
+	Draft       bool      `json:"draft"`
+	Prerelease  bool      `json:"prerelease"`
+	Notes       string    `json:"body"`
+	URL         string    `json:"html_url"`
+	Assets      []Asset   `json:"assets"`
+	PublishedAt time.Time `json:"published_at"`
 }
 type Source struct {
 	Client  *http.Client
 	APIBase string
 	// AllowURL is only overridden by local fixture tests, never by configuration.
 	AllowURL func(string) bool
+	Settings Settings
+	ProbeURL string
 }
 
 func NativeTarget() string {
@@ -80,24 +84,40 @@ func (s Source) request(ctx context.Context, raw string) (*http.Response, error)
 	if !s.allowed(raw) {
 		return nil, errors.New("release URL is not an allowed GitHub HTTPS endpoint")
 	}
+	option, err := s.Settings.Resolve()
+	if err != nil {
+		return nil, err
+	}
+	mirror, _ := url.Parse(option.rewrite("https://github.com/" + Repository))
+	allowed := func(raw string) bool {
+		if s.allowed(raw) {
+			return true
+		}
+		u, err := url.Parse(raw)
+		return option.Prefix != "" && err == nil && u.Scheme == "https" && u.User == nil && u.Host == mirror.Host
+	}
 	client := http.Client{Timeout: 3 * time.Minute}
 	if s.Client != nil {
 		client = *s.Client
 	}
 	client.CheckRedirect = func(r *http.Request, via []*http.Request) error {
-		if len(via) >= 5 || !s.allowed(r.URL.String()) {
+		if len(via) >= 5 || !allowed(r.URL.String()) {
 			return errors.New("release redirect rejected")
 		}
 		return nil
 	}
-	req, err := http.NewRequestWithContext(ctx, "GET", raw, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", option.rewrite(raw), nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "EdgePick-updater")
+	req.Header.Set("Accept", "application/vnd.github+json")
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, errors.New("cannot reach GitHub Release endpoint")
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("cannot reach release source %s; test or change the update source", option.Name)
 	}
 	if resp.StatusCode != 200 {
 		resp.Body.Close()
@@ -106,6 +126,18 @@ func (s Source) request(ctx context.Context, raw string) (*http.Response, error)
 	return resp, nil
 }
 func (s Source) Fetch(ctx context.Context, tag string) (Release, error) {
+	ctx, cancel := metadataContext(ctx)
+	defer cancel()
+	if tag == "" && s.Settings.Channel == "prerelease" {
+		releases, err := s.List(ctx)
+		if err != nil {
+			return Release{}, err
+		}
+		if len(releases) == 0 {
+			return Release{}, errors.New("no published releases in the selected channel")
+		}
+		return releases[0], nil
+	}
 	base := s.APIBase
 	if base == "" {
 		base = "https://api.github.com/repos/" + Repository
@@ -117,23 +149,41 @@ func (s Source) Fetch(ctx context.Context, tag string) (Release, error) {
 		}
 		endpoint = base + "/releases/tags/" + url.PathEscape(tag)
 	}
-	resp, err := s.request(ctx, endpoint)
-	if err != nil {
-		return Release{}, err
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20+1))
-	if err != nil || len(body) > 2<<20 {
-		return Release{}, errors.New("release metadata exceeds limit")
-	}
 	var r Release
-	if err = json.Unmarshal(body, &r); err != nil {
-		return r, errors.New("invalid release metadata")
+	err := s.metadata(ctx, endpoint, &r)
+	if err != nil {
+		if tag == "" && strings.Contains(err.Error(), "HTTP 404") {
+			return Release{}, errors.New("no stable release published; select the prerelease channel")
+		}
+		return Release{}, err
 	}
 	if !validTag(r.Tag) || r.Draft || tag != "" && tag != r.Tag || tag == "" && r.Prerelease {
 		return r, errors.New("release tag or channel mismatch")
 	}
 	return r, nil
+}
+
+func decodeReleases(body []byte, releases *[]Release) error { return json.Unmarshal(body, releases) }
+
+func (s Source) List(ctx context.Context) ([]Release, error) {
+	ctx, cancel := metadataContext(ctx)
+	defer cancel()
+	base := s.APIBase
+	if base == "" {
+		base = "https://api.github.com/repos/" + Repository
+	}
+	var releases []Release
+	if err := s.metadata(ctx, base+"/releases?per_page=100", &releases); err != nil {
+		return nil, err
+	}
+	out := []Release{}
+	for _, r := range releases {
+		if !r.Draft && validTag(r.Tag) && (s.Settings.Channel != "stable" || !r.Prerelease && semver.Prerelease(r.Tag) == "") {
+			out = append(out, r)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return semver.Compare(out[i].Tag, out[j].Tag) > 0 })
+	return out, nil
 }
 func (s Source) download(ctx context.Context, raw, dest string, limit int64) error {
 	resp, err := s.request(ctx, raw)

@@ -2,7 +2,7 @@
 
 Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
-当前为 **v0.1.0-rc.5 候选版本**。版本资产和校验文件由 tag 工作流打包发布，见 [Releases](https://github.com/liyw0205/edgepick/releases)。预发布需明确指定版本。
+当前为 **v0.1.0-rc.6 候选版本**。版本资产和校验文件由 tag 工作流打包发布，见 [Releases](https://github.com/liyw0205/edgepick/releases)。安装候选版需明确指定版本。
 
 - Go 单文件程序，内嵌响应式 Web 管理界面，同时提供彩色终端菜单。
 - 默认端口 **19199**，可配置；运行数据保存在工作目录的 `.cfip/`。
@@ -18,7 +18,7 @@ Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.sh -o edgepick-install.sh
-sh edgepick-install.sh --version v0.1.0-rc.5 --start
+sh edgepick-install.sh --version v0.1.0-rc.6 --start
 ./bin/edgepick
 ```
 
@@ -26,7 +26,7 @@ Windows PowerShell：
 
 ```powershell
 Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.ps1 -OutFile edgepick-install.ps1
-./edgepick-install.ps1 -Version v0.1.0-rc.5 -Start
+./edgepick-install.ps1 -Version v0.1.0-rc.6 -Start
 ./bin/edgepick.exe
 ```
 
@@ -46,13 +46,19 @@ Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scrip
 ./bin/edgepick subscriptions generate official
 ./bin/edgepick subscriptions urls official
 ./bin/edgepick update check
-./bin/edgepick update install --version v0.1.0-rc.5
+./bin/edgepick update install --version v0.1.0-rc.6
 ./bin/edgepick stop
 ```
 
-无参数在终端进入菜单。网页可管理来源、端口、定时计划、订阅、Token 和更新。`update` 默认查稳定版；指定版本可检查预发布，仅安装比当前版本新的版本。运行中的服务请使用更新器，重新运行安装器会要求先停止服务。默认不安装系统启动项，Linux/Termux/Windows/macOS 的持久运行需按实际环境配置，并保留相同的绝对数据目录。
+无参数在终端进入菜单。网页可管理来源、端口、定时计划、订阅、Token 和更新。`update` 默认跟随当前版本：候选版检查包含候选版的发行列表，稳定版仅检查稳定版；支持明确选择通道或版本，仅安装比当前版本新的版本。运行中的服务请使用更新器，重新运行安装器会要求先停止服务。默认不安装系统启动项，Linux/Termux/Windows/macOS 的持久运行需按实际环境配置，并保留相同的绝对数据目录。
+
+“程序更新”提供版本列表、更新日志和“加速源设置”窗口。选择 GitHub 直连即不使用加速源，也可选择内置源或自定义 HTTPS 前缀（支持一个 `{url}` 占位符）。批量测速分别检查版本接口与下载校验文件，版本接口不可用时检测会尝试直连。设置保存在 `.cfip/config.json`，网页和终端更新共用。终端也可使用 `config set update.source gh-proxy`、`config set update.channel prerelease` 修改。
 
 网页版按当前页面的协议、IP 或域名及端口生成订阅链接，复制、二维码和客户端导入使用同一地址。终端默认使用本机服务地址，也可以用 `--base-url` 指定其他设备能访问的地址。
+
+订阅地址、二维码和客户端导入在弹窗内显示；“订阅节点”窗口可筛选和查看当前发布的节点。默认节点名为 `{source}#{name}#{region}#{ip}#{latency}`，例如 `official#我的订阅#中国香港#192.0.2.1#12.34ms`。订阅配置可修改格式，支持 `{source}`、`{name}`、`{region}`、`{ip}`、`{latency}`、`{port}`、`{index}`；来源为 `official` 或 `relay`。延迟使用平均 TCP 延迟，重名会自动加序号以保证客户端标签唯一。
+
+IP 结果的中文地区来自 Cloudflare trace 数据中心代码映射，不代表候选 IP 的注册地址；无法识别时显示“未知地区”。升级或修改命名格式不会替换已发布订阅，需点击“从已保存 IP 生成”才应用新名称和节点元信息，原订阅密钥与链接不变。旧快照未记录的延迟、地区不会用当前测速结果冒充。
 
 节点的 TLS 服务器名称（SNI）默认取 edgetunnel HOST。连接优选 IP 时，客户端用该域名进行 TLS 握手并验证证书。需要单独指定域名时，可展开设置页的“高级 TLS 设置”。
 

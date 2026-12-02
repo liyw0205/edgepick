@@ -40,6 +40,7 @@ test('real backend: setup, both optimizations, subscriptions and schedules', asy
     await expect(page.locator('.job-row').first()).toContainText('succeeded', {timeout:30_000})
     await navigate('IP 结果')
     await expect(page.locator('tbody tr')).toHaveCount(2)
+    await expect(page.locator('tbody tr').first()).toContainText('中国香港')
     await page.evaluate(()=>window.scrollTo(0,0))
     await page.screenshot({path:testInfo.outputPath('results.png'),fullPage:true,animations:'disabled'})
     await navigate('订阅管理')
@@ -57,7 +58,7 @@ test('real backend: setup, both optimizations, subscriptions and schedules', asy
     }
     await page.getByTitle('自动识别 /sub 二维码').click()
     await expect(page.getByLabel('URL', {exact:true})).toHaveValue(links.sub)
-    await page.getByTitle('关闭', {exact:true}).click()
+    await page.getByRole('dialog',{name:'订阅链接',exact:true}).getByTitle('关闭', {exact:true}).click()
     for (const format of ['sub','v2ray','clash','singbox','vless']) {
       const response = await request.get(links[format]); expect(response.status()).toBe(200)
       const body = await response.text(); expect(body.length).toBeGreaterThan(50)
@@ -70,12 +71,20 @@ test('real backend: setup, both optimizations, subscriptions and schedules', asy
           expect(node.username).toBe('12345678-1234-4234-8234-123456789abc')
           expect(node.searchParams.get('type')).toBe('ws')
           expect(node.searchParams.get('host')).toBe('example.com')
+          expect(node.hash).toContain(encodeURIComponent('中国香港'))
+          expect(decodeURIComponent(node.hash)).toMatch(/^#official#EdgePick official#中国香港#[^#]+#[\d.]+ms$/)
         }
       }
       if (format==='singbox') expect(JSON.parse(body).outbounds.length).toBeGreaterThan(2)
     }
     await page.evaluate(()=>window.scrollTo(0,0))
     await page.screenshot({path:testInfo.outputPath('subscriptions.png'),fullPage:true,animations:'disabled'})
+    await page.getByRole('dialog',{name:'订阅地址',exact:true}).getByTitle('关闭',{exact:true}).click()
+    await page.getByRole('button',{name:'订阅节点',exact:true}).click()
+    const nodes=page.getByRole('dialog',{name:'订阅节点',exact:true})
+    await expect(nodes.getByRole('listitem')).toHaveCount(2)
+    await expect(nodes.locator('.node-details')).toContainText('中国香港')
+    await nodes.getByTitle('关闭',{exact:true}).click()
     await navigate('定时任务')
     await page.getByRole('button',{name:'添加计划'}).click()
     await page.getByLabel('名称',{exact:true}).fill('每日优选测试')

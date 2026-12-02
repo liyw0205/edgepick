@@ -1,14 +1,39 @@
 package server
 
-import "net/http"
+import (
+	"net/http"
+
+	"github.com/liyw0205/edgepick/internal/updater"
+)
 
 func (s *Server) updateAPI(w http.ResponseWriter, r *http.Request) bool {
+	if r.URL.Path == "/api/update/sources" && r.Method == "GET" {
+		respond(w, 200, map[string]any{"items": updater.AvailableSources()})
+		return true
+	}
+	if r.URL.Path == "/api/update/sources/test" && r.Method == "POST" {
+		var body updater.Settings
+		if !decode(w, r, &body) {
+			return true
+		}
+		respond(w, 200, s.App.Updater.Source.Test(r.Context(), body))
+		return true
+	}
+	if r.URL.Path == "/api/update/releases" && r.Method == "GET" {
+		items, err := s.App.Updater.Releases(r.Context(), s.App.Config().Update)
+		if err != nil {
+			fail(w, 502, "release", err.Error())
+		} else {
+			respond(w, 200, map[string]any{"items": items})
+		}
+		return true
+	}
 	if r.URL.Path == "/api/update/state" && r.Method == "GET" {
 		respond(w, 200, s.App.Updater.State())
 		return true
 	}
 	if r.URL.Path == "/api/update" && r.Method == "GET" {
-		info, err := s.App.Updater.Check(r.Context(), r.URL.Query().Get("version"))
+		info, err := s.App.Updater.Check(r.Context(), r.URL.Query().Get("version"), s.App.Config().Update)
 		if err != nil {
 			fail(w, 502, "release", err.Error())
 		} else {

@@ -27,14 +27,17 @@ type State struct {
 	FinishedAt *time.Time `json:"finishedAt,omitempty"`
 }
 type Info struct {
-	Current     string `json:"current"`
-	Latest      string `json:"latest"`
-	Target      string `json:"target"`
-	Available   bool   `json:"available"`
-	Installable bool   `json:"installable"`
-	Notes       string `json:"notes"`
-	URL         string `json:"url"`
-	State       State  `json:"state"`
+	Current     string    `json:"current"`
+	Latest      string    `json:"latest"`
+	Target      string    `json:"target"`
+	Available   bool      `json:"available"`
+	Installable bool      `json:"installable"`
+	Notes       string    `json:"notes"`
+	URL         string    `json:"url"`
+	State       State     `json:"state"`
+	PublishedAt time.Time `json:"publishedAt"`
+	Channel     string    `json:"channel"`
+	SourceName  string    `json:"sourceName"`
 }
 type Plan struct {
 	ID         string            `json:"id"`
@@ -121,15 +124,23 @@ func (m *Manager) Close() {
 	m.mu.Unlock()
 	m.wg.Wait()
 }
-func (m *Manager) Check(ctx context.Context, tag string) (Info, error) {
+func (m *Manager) Check(ctx context.Context, tag string, settings ...Settings) (Info, error) {
 	i := Info{Current: m.current, Target: m.target, State: m.State()}
-	r, err := m.Source.Fetch(ctx, tag)
+	source, err := m.configuredSource(settings)
+	if err != nil {
+		return i, err
+	}
+	r, err := source.Fetch(ctx, tag)
 	if err != nil {
 		return i, err
 	}
 	i.Latest = r.Tag
 	i.Notes = r.Notes
 	i.URL = r.URL
+	i.PublishedAt = r.PublishedAt
+	i.Channel = source.Settings.Channel
+	option, _ := source.Settings.Resolve()
+	i.SourceName = option.Name
 	i.Available = !semver.IsValid(m.current) || semver.Compare(r.Tag, m.current) > 0
 	archive, sums := false, false
 	for _, a := range r.Assets {
@@ -143,7 +154,27 @@ func (m *Manager) Check(ctx context.Context, tag string) (Info, error) {
 	i.Installable = SupportedTarget(m.target) && archive && sums && i.Available
 	return i, nil
 }
-func (m *Manager) Install(tag string) (State, error) {
+func (m *Manager) configuredSource(settings []Settings) (Source, error) {
+	selection := m.Source.Settings
+	if len(settings) > 0 {
+		selection = settings[0]
+	}
+	return m.Source.configured(selection, m.current)
+}
+
+func (m *Manager) Releases(ctx context.Context, settings Settings) ([]Release, error) {
+	source, err := m.configuredSource([]Settings{settings})
+	if err != nil {
+		return nil, err
+	}
+	return source.List(ctx)
+}
+
+func (m *Manager) Install(tag string, settings ...Settings) (State, error) {
+	source, err := m.configuredSource(settings)
+	if err != nil {
+		return State{}, err
+	}
 	if tag != "" && !validTag(tag) {
 		return State{}, errors.New("invalid SemVer release tag")
 	}
@@ -185,7 +216,7 @@ func (m *Manager) Install(tag string) (State, error) {
 	go func() {
 		defer m.wg.Done()
 		defer cancel()
-		if err := m.prepare(ctx, tag, state.ID); err != nil {
+		if err := m.prepare(ctx, tag, state.ID, source); err != nil {
 			m.setPhase("failed", err)
 		}
 	}()
@@ -210,8 +241,8 @@ func (m *Manager) setPhase(phase string, err error) error {
 	}
 	return nil
 }
-func (m *Manager) prepare(ctx context.Context, tag, id string) error {
-	r, err := m.Source.Fetch(ctx, tag)
+func (m *Manager) prepare(ctx context.Context, tag, id string, source Source) error {
+	r, err := source.Fetch(ctx, tag)
 	if err != nil {
 		return err
 	}
@@ -226,7 +257,7 @@ func (m *Manager) prepare(ctx context.Context, tag, id string) error {
 		return err
 	}
 	dir := m.store.Path("updates/" + id)
-	staged, newHash, err := m.Source.Stage(ctx, r, m.target, dir)
+	staged, newHash, err := source.Stage(ctx, r, m.target, dir)
 	if err != nil {
 		return err
 	}

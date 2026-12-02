@@ -38,6 +38,8 @@ type Result struct {
 	WSVerified       bool       `json:"wsVerified"`
 	ProtocolVerified bool       `json:"protocolVerified"`
 	Colo             string     `json:"colo"`
+	Region           string     `json:"region"`
+	Source           string     `json:"source"`
 	ObservedExitIP   netip.Addr `json:"observedExitIp"`
 }
 type Snapshot struct {

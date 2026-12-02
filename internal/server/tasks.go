@@ -153,9 +153,9 @@ func (s *Server) taskAPI(w http.ResponseWriter, r *http.Request) bool {
 			w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 			w.Header().Set("Content-Disposition", `attachment; filename="results.csv"`)
 			writer := csv.NewWriter(w)
-			_ = writer.Write([]string{"ip", "port", "scheme", "tcpMeanMs", "lossPercent", "colo", "traceVerified", "wsVerified"})
+			_ = writer.Write([]string{"ip", "port", "scheme", "tcpMeanMs", "lossPercent", "colo", "region", "source", "traceVerified", "wsVerified"})
 			for _, result := range snapshot.Results {
-				_ = writer.Write([]string{result.IP.String(), strconv.Itoa(result.Port), result.Scheme, fmt.Sprintf("%.3f", result.TCPMeanMs), fmt.Sprintf("%.2f", result.LossPercent), result.Colo, strconv.FormatBool(result.TraceVerified), strconv.FormatBool(result.WSVerified)})
+				_ = writer.Write([]string{result.IP.String(), strconv.Itoa(result.Port), result.Scheme, fmt.Sprintf("%.3f", result.TCPMeanMs), fmt.Sprintf("%.2f", result.LossPercent), result.Colo, result.Region, result.Source, strconv.FormatBool(result.TraceVerified), strconv.FormatBool(result.WSVerified)})
 			}
 			writer.Flush()
 		case "", "txt":
