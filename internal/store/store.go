@@ -114,6 +114,9 @@ func (s *Store) WriteJSON(name string, value any) error {
 	if err != nil {
 		return err
 	}
+	if len(data)+1 > 64<<20 {
+		return errors.New("stored document exceeds size limit")
+	}
 	return s.Write(name, append(data, '\n'))
 }
 

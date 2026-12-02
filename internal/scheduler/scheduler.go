@@ -130,6 +130,23 @@ func (m *Manager) List() []Schedule {
 	defer m.mu.Unlock()
 	return append([]Schedule{}, m.items...)
 }
+func (m *Manager) RunNow(id string) (jobs.Job, error) {
+	m.mu.Lock()
+	var item Schedule
+	found := false
+	for _, s := range m.items {
+		if s.ID == id {
+			item = s
+			found = true
+			break
+		}
+	}
+	m.mu.Unlock()
+	if !found {
+		return jobs.Job{}, os.ErrNotExist
+	}
+	return m.StartJob(m.Config(), item.ProfileID, item.Publish, "")
+}
 func (m *Manager) Save(s Schedule, create bool) (Schedule, error) {
 	if !regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`).MatchString(s.ID) || len(s.Name) < 1 || len(s.Name) > 128 || strings.ContainsAny(s.Name, "\r\n\x00") || (s.ProfileID != "official" && s.ProfileID != "relay") {
 		return s, errors.New("invalid schedule ID, name or profile")

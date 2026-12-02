@@ -28,6 +28,8 @@ const jobRevision=computed(()=>JSON.stringify(jobs.value.map(j=>[j.id,j.state]))
 const nav = [ { id:'overview', name:'概览', icon:LayoutDashboard },{id:'optimize',name:'优选任务',icon:Zap},{id:'results',name:'IP 结果',icon:Database},{id:'sources',name:'来源管理',icon:Globe},{id:'subscriptions',name:'订阅管理',icon:Link},{id:'schedules',name:'定时任务',icon:CalendarClock}, { id:'settings', name:'设置', icon:Settings }, { id:'account', name:'管理认证', icon:ShieldCheck } ]
 nav.push({id:'update',name:'程序更新',icon:RefreshCw})
 const title = computed(() => nav.find(n=>n.id===page.value)?.name || '概览')
+function restorePage(){const path=location.pathname.slice(1);if(nav.some(item=>item.id===path))page.value=path}
+watch(page,value=>{if(state.value==='ready'&&location.pathname!=='/'+value){const url=new URL(location.href);url.pathname='/'+value;history.pushState(null,'',url)}})
 
 async function action(fn:()=>Promise<void>) {
   busy.value=true; error.value=''; notice.value=''
@@ -35,7 +37,7 @@ async function action(fn:()=>Promise<void>) {
 }
 async function refresh() { const [s,c,j]=await Promise.all([api('status'),api('config'),api('jobs')]);status.value=s;config.value=c;jobs.value=j.items }
 watch(state,value=>{events?.close();if(value==='ready'){events=new EventSource('/api/events');events.addEventListener('snapshot',e=>{jobs.value=JSON.parse((e as MessageEvent).data).jobs})}})
-onUnmounted(()=>events?.close())
+onUnmounted(()=>{events?.close();window.removeEventListener('popstate',restorePage)})
 async function initialize() {
   try {
     const authState = await api('auth/state')
@@ -58,7 +60,7 @@ async function saveConfig() {await action(async()=>{
 })}
 async function logout() {await action(async()=>{await api('auth/logout','POST');setCSRF('');state.value='login';config.value=null})}
 async function changeToken() {await action(async()=>{await api('auth/token','PUT',tokenChange);Object.assign(tokenChange,{oldToken:'',newToken:'',newTokenConfirm:''});setCSRF('');state.value='login';notice.value='Token 已修改，请重新登录'})}
-onMounted(()=>{initialize();window.addEventListener('edgepick-unauthorized',()=>{state.value='login';setCSRF('')})})
+onMounted(()=>{restorePage();window.addEventListener('popstate',restorePage);initialize();window.addEventListener('edgepick-unauthorized',()=>{state.value='login';setCSRF('')})})
 </script>
 
 <template>

@@ -35,6 +35,15 @@ func (s *Server) scheduleAPI(w http.ResponseWriter, r *http.Request) bool {
 	}
 	create := path == "/api/schedules" && r.Method == "POST"
 	id := strings.TrimPrefix(path, "/api/schedules/")
+	if strings.HasSuffix(id, "/run") && r.Method == "POST" {
+		job, err := s.App.Scheduler.RunNow(strings.TrimSuffix(id, "/run"))
+		if err != nil {
+			fail(w, 409, "schedule", err.Error())
+		} else {
+			respond(w, 202, job)
+		}
+		return true
+	}
 	if !create && (!strings.HasPrefix(path, "/api/schedules/") || strings.Contains(id, "/")) {
 		return false
 	}

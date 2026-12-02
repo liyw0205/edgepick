@@ -1,6 +1,8 @@
 package scheduler
 
 import (
+	"errors"
+	"os"
 	"testing"
 	"time"
 
@@ -8,6 +10,39 @@ import (
 	"github.com/liyw0205/edgepick/internal/jobs"
 	"github.com/liyw0205/edgepick/internal/store"
 )
+
+func TestRunNowPreservesScheduledOccurrence(t *testing.T) {
+	s, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	called := 0
+	m, err := Open(s, config.Default, func(_ config.Config, profile string, publish bool, key string) (jobs.Job, error) {
+		if profile != "relay" || !publish || key != "" {
+			t.Fatal("manual schedule arguments changed")
+		}
+		called++
+		return jobs.Job{ID: "manual"}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, err := m.Save(Schedule{ID: "fixture", Name: "Fixture", Enabled: false, ProfileID: "relay", Publish: true, Kind: "interval", IntervalMinutes: 60, Timezone: "UTC"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := m.RunNow(item.ID)
+	if err != nil || job.ID != "manual" || called != 1 {
+		t.Fatalf("manual run: %+v %v", job, err)
+	}
+	if after := m.List()[0]; after.NextAt != item.NextAt || after.Enabled {
+		t.Fatal("manual run changed recurrence")
+	}
+	if _, err = m.RunNow("missing"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("missing schedule accepted")
+	}
+}
 
 func TestTimezoneDSTAndValidation(t *testing.T) {
 	s := Schedule{Kind: "daily", Time: "02:30", Timezone: "America/New_York"}

@@ -36,18 +36,23 @@ try {
         if ($scenario -eq 'checksum') { $hash = '0' * 64 }
         [IO.File]::WriteAllText((Join-Path $fixture 'SHA256SUMS'), "$hash  $assetName`n", [Text.UTF8Encoding]::new($false))
         $sentinel = Join-Path $data 'config.json'
-        [IO.File]::WriteAllText($sentinel, '{"preserve":"fixture"}', [Text.UTF8Encoding]::new($false))
+        $sentinelText = if ($scenario -eq 'start-failure') { '{"schemaVersion":999}' } else { '{"preserve":"fixture"}' }
+        [IO.File]::WriteAllText($sentinel, $sentinelText, [Text.UTF8Encoding]::new($false))
         $env:EDGEPICK_FIXTURE_DIR = $fixture
         for ($attempt = 0; $attempt -lt 2; $attempt++) {
             $failed = $false
             try { & $installer -InstallDir $install -DataDir $data -Version $env:EDGEPICK_FIXTURE_VERSION -Start:($scenario -eq 'start-failure') } catch { $failed = $true }
             if ($scenario -eq 'success' -and $failed) { throw "Valid install failed on attempt $attempt" }
             if ($scenario -ne 'success' -and -not $failed) { throw "Invalid $scenario install succeeded" }
-            if ([IO.File]::ReadAllText($sentinel) -ne '{"preserve":"fixture"}') { throw 'Runtime data changed' }
+            if ([IO.File]::ReadAllText($sentinel) -ne $sentinelText) { throw 'Runtime data changed' }
         }
         Write-Output "PowerShell installer fixture passed: $scenario"
     }
 } finally {
+    Get-ChildItem $testRoot -Filter instance.json -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+        $record = Get-Content $_.FullName -Raw | ConvertFrom-Json
+        Stop-Process -Id $record.pid -Force -ErrorAction SilentlyContinue
+    }
     Remove-Item Env:EDGEPICK_FIXTURE_DIR, Env:EDGEPICK_FIXTURE_VERSION -ErrorAction SilentlyContinue
     Remove-Item -Recurse -Force $testRoot
 }

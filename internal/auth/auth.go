@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"os"
 	"sync"
 	"time"
@@ -39,6 +40,12 @@ type Manager struct {
 	store *store.Store
 	data  state
 	now   func() time.Time
+}
+
+func (s state) clone() state {
+	s.Sessions = maps.Clone(s.Sessions)
+	s.Attempts = maps.Clone(s.Attempts)
+	return s
 }
 
 func digest(s string) string { b := sha256.Sum256([]byte(s)); return hex.EncodeToString(b[:]) }
@@ -79,6 +86,7 @@ func (m *Manager) throttle(peer string) error {
 	return nil
 }
 func (m *Manager) failure(peer string) error {
+	before := m.data.clone()
 	key := digest(peer)
 	a := m.data.Attempts[key]
 	a.Failures++
@@ -95,11 +103,13 @@ func (m *Manager) failure(peer string) error {
 		}
 	}
 	if err := m.save(); err != nil {
+		m.data = before
 		return err
 	}
 	return ErrUnauthorized
 }
 func (m *Manager) session(peer string) (string, Session, error) {
+	before := m.data.clone()
 	for k, s := range m.data.Sessions {
 		if !m.now().Before(s.Expires) {
 			delete(m.data.Sessions, k)
@@ -116,7 +126,7 @@ func (m *Manager) session(peer string) (string, Session, error) {
 	m.data.Sessions[digest(secret)] = s
 	delete(m.data.Attempts, digest(peer))
 	if err := m.save(); err != nil {
-		delete(m.data.Sessions, digest(secret))
+		m.data = before
 		return "", Session{}, err
 	}
 	return secret, s, nil
@@ -136,7 +146,7 @@ func (m *Manager) Setup(code, token, confirmation, peer string) (string, Session
 	if !equal(digest(code), m.data.Bootstrap) {
 		return "", Session{}, m.failure(peer)
 	}
-	old := m.data
+	old := m.data.clone()
 	m.data.Salt = store.Secret()
 	m.data.Hash = derive(token, m.data.Salt)
 	m.data.Bootstrap = ""
@@ -166,8 +176,13 @@ func (m *Manager) Check(secret string) (Session, bool) {
 func (m *Manager) Logout(secret string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	before := m.data.clone()
 	delete(m.data.Sessions, digest(secret))
-	return m.save()
+	if err := m.save(); err != nil {
+		m.data = before
+		return err
+	}
+	return nil
 }
 func (m *Manager) Change(old, new, confirm string) error {
 	m.mu.Lock()

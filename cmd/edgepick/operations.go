@@ -147,6 +147,15 @@ func operation(dir string, args []string) error {
 		return errors.New("usage: subscriptions generate|urls [ID] [--base-url URL]")
 	case "schedule":
 		switch action {
+		case "run":
+			if id == "" {
+				return errors.New("schedule ID required")
+			}
+			data, err := c.Request("POST", "/api/schedules/"+url.PathEscape(id)+"/run", nil)
+			if err == nil {
+				pretty(data)
+			}
+			return err
 		case "list":
 			data, err := c.Request("GET", "/api/schedules", nil)
 			if err == nil {

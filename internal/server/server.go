@@ -276,7 +276,7 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := strings.TrimPrefix(r.URL.Path, "/")
-	if path == "" || path == "setup" || path == "login" || path == "results" || path == "settings" || path == "optimize" || path == "sources" || path == "subscriptions" || path == "schedules" || path == "account" || path == "update" {
+	if path == "" || path == "overview" || path == "setup" || path == "login" || path == "results" || path == "settings" || path == "optimize" || path == "sources" || path == "subscriptions" || path == "schedules" || path == "account" || path == "update" {
 		path = "index.html"
 	}
 	data, err := fs.ReadFile(s.Assets, path)
