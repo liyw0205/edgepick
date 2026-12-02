@@ -6,6 +6,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $repo = 'liyw0205/edgepick'
+$InstallDir = [IO.Path]::GetFullPath($InstallDir)
+$DataDir = [IO.Path]::GetFullPath($DataDir)
 
 if ([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -eq [Runtime.InteropServices.Architecture]::X64) {
     $target = 'windows-amd64'
@@ -24,11 +26,17 @@ $base = "https://github.com/$repo/releases/download/$($release.tag_name)"
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString('N'))
 $stage = Join-Path $tmp 'edgepick.exe'
 $destination = Join-Path (Join-Path $InstallDir 'bin') 'edgepick.exe'
+if (Test-Path $destination) {
+    & $destination --data-dir $DataDir status *> $null
+    if ($LASTEXITCODE -eq 0) { throw 'Service is running. Use edgepick update install, or stop it before reinstalling.' }
+}
 New-Item -ItemType Directory -Path $tmp -Force | Out-Null
 try {
     Invoke-WebRequest -Uri "$base/SHA256SUMS" -Headers $headers -OutFile (Join-Path $tmp 'SHA256SUMS')
     Invoke-WebRequest -Uri "$base/$asset" -Headers $headers -OutFile (Join-Path $tmp $asset)
-    $sumLine = Get-Content (Join-Path $tmp 'SHA256SUMS') | Where-Object { $_ -match "^([0-9a-fA-F]{64})\s+\*?$([regex]::Escape($asset))$" } | Select-Object -First 1
+    $sumLines = @(Get-Content (Join-Path $tmp 'SHA256SUMS') | Where-Object { $_ -match "^([0-9a-fA-F]{64})\s+\*?$([regex]::Escape($asset))$" })
+    if ($sumLines.Count -ne 1) { throw 'Missing or duplicate platform checksum.' }
+    $sumLine = $sumLines[0]
     if (-not $sumLine -or $sumLine -notmatch '^([0-9a-fA-F]{64})') { throw 'No valid checksum entry for this platform.' }
     $expected = $Matches[1].ToLowerInvariant()
     $actual = (Get-FileHash -Algorithm SHA256 (Join-Path $tmp $asset)).Hash.ToLowerInvariant()
@@ -37,9 +45,19 @@ try {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $tmp $asset))
     try {
+        $seen = @{}
+        foreach ($entry in $zip.Entries) {
+            $name = $entry.FullName
+            if ($seen.ContainsKey($name) -or $name -match '(^/|\\|:|(^|/)\.\.(/|$))' -or $name -notmatch '^(bin/|scripts/|licenses/|bin/edgepick\.exe|VERSION|README\.md|LICENSE|THIRD_PARTY_NOTICES\.md|config\.example\.json|scripts/(install|start|stop|restart)\.ps1|licenses/[^\r\n]+)$') { throw "Unsafe package entry: $name" }
+            $seen[$name] = $true
+            if ($entry.Length -gt 134217728) { throw 'Package entry exceeds size limit.' }
+            if ((($entry.ExternalAttributes -shr 16) -band 0xF000) -eq 0xA000) { throw 'Symbolic links are not allowed.' }
+        }
         $exeEntry = $zip.GetEntry('bin/edgepick.exe')
         $versionEntry = $zip.GetEntry('VERSION')
         if (-not $exeEntry -or -not $versionEntry) { throw 'Release package is missing required files.' }
+        $reader = [IO.StreamReader]::new($versionEntry.Open())
+        try { if ($reader.ReadToEnd().Trim() -ne $release.tag_name) { throw 'Package VERSION does not match the release.' } } finally { $reader.Dispose() }
         $input = $exeEntry.Open(); $output = [IO.File]::Create($stage)
         try { $input.CopyTo($output) } finally { $input.Dispose(); $output.Dispose() }
     } finally { $zip.Dispose() }

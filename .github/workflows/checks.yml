@@ -3,6 +3,7 @@ name: Checks
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -11,7 +12,7 @@ permissions:
 
 concurrency:
   group: checks-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
   web:
@@ -30,6 +31,10 @@ jobs:
       - run: npm ci --prefix web
       - run: npm --prefix web run typecheck
       - run: npm --prefix web run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: embedded-web
+          path: web/dist/
       - run: npm exec --prefix web -- playwright install --with-deps chromium webkit
       - run: npm --prefix web run test:e2e
       - uses: actions/upload-artifact@v4
@@ -42,6 +47,7 @@ jobs:
           if-no-files-found: ignore
 
   go:
+    needs: web
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -50,11 +56,11 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
-      - uses: actions/setup-node@v4
+      - uses: actions/download-artifact@v4
         with:
-          node-version: 24
-      - run: npm ci --prefix web
-      - run: npm --prefix web run build
+          name: embedded-web
+          path: web/dist
+      - run: sudo apt-get update && sudo apt-get install -y busybox
       - run: go test ./...
       - run: go vet ./...
       - run: go test -race ./internal/...
@@ -89,20 +95,74 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --prefix web
-      - run: npm --prefix web run build
-      - name: Cross compile
+      - uses: actions/download-artifact@v4
+        with:
+          name: embedded-web
+          path: web/dist
+      - run: go run ./scripts/package --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: edgepick-${{ matrix.target }}
+          path: |
+            dist/edgepick-${{ matrix.target }}.zip
+            dist/edgepick-${{ matrix.target }}.zip.sha256
+          if-no-files-found: error
+
+  native:
+    needs: cross-build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, target: linux-amd64}
+          - {runner: windows-latest, target: windows-amd64}
+          - {runner: macos-14, target: darwin-arm64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: edgepick-${{ matrix.target }}
+          path: smoke-assets
+      - run: go run ./scripts/smoke --archive smoke-assets/edgepick-${{ matrix.target }}.zip
+      - uses: actions/download-artifact@v4
+        with:
+          name: embedded-web
+          path: web/dist
+      - run: go test ./internal/updater -count=1
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [native, cross-build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: edgepick-*
+          path: dist
+          merge-multiple: true
+      - name: Publish Verified Assets
         env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          GOARM: ${{ matrix.goarm }}
-          PIE: ${{ matrix.pie }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -eu
-          mkdir -p build/${{ matrix.target }}
-          if [ -n "$PIE" ]; then
-            CGO_ENABLED=0 go build -buildmode="$PIE" -trimpath -o build/${{ matrix.target }}/edgepick ./cmd/edgepick
-          elif [ "$GOOS" = windows ]; then
-            CGO_ENABLED=0 go build -trimpath -o build/${{ matrix.target }}/edgepick.exe ./cmd/edgepick
-          else
-            CGO_ENABLED=0 go build -trimpath -o build/${{ matrix.target }}/edgepick ./cmd/edgepick
-          fi
+          set -euo pipefail
+          version="$(tr -d '\r\n' < VERSION)"
+          test "$version" = "$GITHUB_REF_NAME"
+          test -s "changes/$version.md"
+          for checksum in dist/*.zip.sha256; do
+            (cd dist && sha256sum -c "$(basename "$checksum")")
+          done
+          (cd dist && sha256sum *.zip > SHA256SUMS)
+          cp scripts/install.sh scripts/install.ps1 dist/
+          release_flags=()
+          if [[ "$version" == *-* ]]; then release_flags+=(--prerelease); fi
+          gh release create "$version" dist/*.zip dist/SHA256SUMS dist/install.sh dist/install.ps1 \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "$version" \
+            --notes-file "changes/$version.md" "${release_flags[@]}"

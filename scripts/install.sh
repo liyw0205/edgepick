@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+umask 077
 
 repo=liyw0205/edgepick
 install_dir=$PWD
@@ -82,7 +83,19 @@ else
 	api="https://api.github.com/repos/$repo/releases/tags/$version"
 fi
 
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/edgepick-install.XXXXXX")
+mkdir -p "$install_dir"
+install_dir=$(cd "$install_dir" && pwd -P)
+case "$data_dir" in /*) ;; *) data_dir=$PWD/$data_dir ;; esac
+destination=$install_dir/bin/$binary
+if [ -L "$install_dir/bin" ] || [ -L "$destination" ]; then
+	printf '%s\n' 'Refusing to replace a symbolic-link installation.' >&2
+	exit 1
+fi
+if [ -f "$destination" ] && "$destination" --data-dir "$data_dir" status >/dev/null 2>&1; then
+	printf '%s\n' 'Service is running. Use edgepick update install, or stop it before reinstalling.' >&2
+	exit 1
+fi
+tmp=$(mktemp -d "$install_dir/.edgepick-install.XXXXXX")
 cleanup() { rm -rf "$tmp"; }
 trap cleanup EXIT HUP INT TERM
 
@@ -90,7 +103,7 @@ download() {
 	url=$1
 	dest=$2
 	if command -v curl >/dev/null 2>&1; then
-		curl -fLsS --connect-timeout 15 --max-time 180 -H 'Accept: application/vnd.github+json' -H 'User-Agent: EdgePick-installer' "$url" -o "$dest"
+		curl -fLsS --proto '=https' --proto-redir '=https' --max-filesize 134217728 --connect-timeout 15 --max-time 180 -H 'Accept: application/vnd.github+json' -H 'User-Agent: EdgePick-installer' "$url" -o "$dest"
 	elif command -v wget >/dev/null 2>&1; then
 		wget -q -T 180 --header='Accept: application/vnd.github+json' --header='User-Agent: EdgePick-installer' -O "$dest" "$url"
 	else
@@ -128,19 +141,37 @@ fi
 [ "$(printf '%s' "$actual" | tr 'A-F' 'a-f')" = "$(printf '%s' "$expected" | tr 'A-F' 'a-f')" ] || { printf '%s\n' 'Release checksum mismatch.' >&2; exit 1; }
 
 command -v unzip >/dev/null 2>&1 || { printf '%s\n' 'unzip is required.' >&2; exit 1; }
+if ! unzip -Z1 "$tmp/$asset" > "$tmp/entries" 2>/dev/null; then
+	unzip -l "$tmp/$asset" | awk '$1 ~ /^[0-9]+$/ && $3 ~ /:/ {if(NF!=4) exit 1; print $4}' > "$tmp/entries"
+fi
+[ -s "$tmp/entries" ] || { printf '%s\n' 'Could not inspect release package.' >&2; exit 1; }
+while IFS= read -r entry; do
+	case "$entry" in
+		*../*|../*|/*|*\\*|*:*|*/.cfip/*|docs|docs/*) printf 'Unsafe package entry: %s\n' "$entry" >&2; exit 1 ;;
+	esac
+	case "$entry" in
+		bin/|scripts/|licenses/|bin/edgepick|VERSION|README.md|LICENSE|THIRD_PARTY_NOTICES.md|config.example.json|scripts/install.sh|scripts/start.sh|scripts/stop.sh|scripts/restart.sh|licenses/*) ;;
+		*) printf 'Unexpected package entry: %s\n' "$entry" >&2; exit 1 ;;
+	esac
+done < "$tmp/entries"
+duplicates=$(sort "$tmp/entries" | uniq -d)
+[ -z "$duplicates" ] || { printf '%s\n' 'Duplicate release package entries.' >&2; exit 1; }
 mkdir -p "$tmp/stage" "$install_dir/bin"
 unzip -p "$tmp/$asset" "bin/$binary" > "$tmp/stage/$binary"
 unzip -p "$tmp/$asset" VERSION > "$tmp/stage/VERSION"
+[ "$(tr -d '\r\n' < "$tmp/stage/VERSION")" = "$tag" ] || { printf '%s\n' 'Package VERSION does not match the release.' >&2; exit 1; }
 chmod 700 "$tmp/stage/$binary"
 reported=$("$tmp/stage/$binary" version --json)
 reported_version=$(printf '%s' "$reported" | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')
 reported_target=$(printf '%s' "$reported" | sed -n 's/.*"target":"\([^"]*\)".*/\1/p')
 [ "$reported_version" = "$tag" ] && [ "$reported_target" = "$target" ] || { printf '%s\n' 'Binary target/version verification failed.' >&2; exit 1; }
 
-destination=$install_dir/bin/$binary
 backup=$tmp/previous
-if [ -f "$destination" ]; then cp "$destination" "$backup"; fi
-mv "$tmp/stage/$binary" "$destination"
+if [ -f "$destination" ]; then mv "$destination" "$backup"; fi
+if ! mv "$tmp/stage/$binary" "$destination"; then
+	if [ -f "$backup" ]; then mv "$backup" "$destination"; fi
+	exit 1
+fi
 chmod 700 "$destination"
 if ! "$destination" version --json >/dev/null 2>&1; then
 	if [ -f "$backup" ]; then mv "$backup" "$destination"; else rm -f "$destination"; fi
