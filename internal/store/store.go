@@ -96,7 +96,7 @@ func (s *Store) ReadJSON(name string, dst any) error {
 		return err
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, 32<<20+1))
+	data, err := io.ReadAll(io.LimitReader(f, 64<<20+1))
 	if err != nil {
 		return err
 	}

@@ -1,0 +1,259 @@
+package updater
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"time"
+
+	"github.com/liyw0205/edgepick/internal/service"
+	"github.com/liyw0205/edgepick/internal/store"
+)
+
+func launchHelper(executable, id string) error {
+	cmd := exec.Command(executable, "__update-helper", id)
+	service.Detach(cmd)
+	cmd.Env = append(os.Environ(), "EDGEPICK_UPDATE_DIR="+filepath.Dir(filepath.Dir(filepath.Dir(executable))))
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	return cmd.Process.Release()
+}
+
+func RunHelper(dir, id string) (result error) {
+	if !regexp.MustCompile(`^[a-f0-9]{24}$`).MatchString(id) {
+		return errors.New("invalid update identifier")
+	}
+	var p Plan
+	data, err := os.ReadFile(filepath.Join(dir, "updates", id, "plan.json"))
+	if err != nil {
+		return err
+	}
+	if err = json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	absolute, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	if p.ID != id || p.DataDir != absolute || !filepath.IsAbs(p.Executable) || p.Staged != filepath.Join(absolute, "updates", id, "new-edgepick") && p.Staged != filepath.Join(absolute, "updates", id, "new-edgepick.exe") || !validTag(p.Version) || !SupportedTarget(p.Target) {
+		return errors.New("invalid local update plan")
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	var s *store.Store
+	for time.Now().Before(deadline) {
+		if _, err = service.Connect(absolute); err != nil {
+			if _, statErr := os.Stat(filepath.Join(absolute, "instance.json")); errors.Is(statErr, os.ErrNotExist) {
+				s, err = store.Open(absolute)
+				if err == nil {
+					break
+				}
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if s == nil {
+		return errors.New("old service did not release the data directory")
+	}
+	defer func() {
+		if result != nil {
+			if _, err := service.Connect(absolute); err != nil {
+				_, _ = service.StartExecutable(absolute, p.Executable)
+			}
+		}
+	}()
+	var state State
+	if err = s.ReadJSON("updates/state.json", &state); err != nil {
+		s.Close()
+		return err
+	}
+	if state.ID != id || state.Phase != "restarting" {
+		s.Close()
+		return errors.New("update state changed before replacement")
+	}
+	finish := func(phase string, cause error) error {
+		now := time.Now().UTC()
+		state.Phase = phase
+		state.ChangedAt = now
+		state.FinishedAt = &now
+		state.Error = ""
+		if cause != nil {
+			state.Error = cause.Error()
+		}
+		return s.WriteJSON("updates/state.json", state)
+	}
+	oldHash, err := digestFile(p.Executable)
+	if err != nil || oldHash != p.OldHash {
+		_ = finish("failed", errors.New("running binary changed during update"))
+		s.Close()
+		return errors.New("old binary changed")
+	}
+	newHash, err := digestFile(p.Staged)
+	if err != nil || newHash != p.NewHash {
+		_ = finish("failed", errors.New("staged binary changed during update"))
+		s.Close()
+		return errors.New("staged binary changed")
+	}
+	before, err := identity(absolute)
+	if err != nil || !reflect.DeepEqual(before, p.Identity) {
+		_ = finish("failed", errors.New("configuration changed during update"))
+		s.Close()
+		return errors.New("configuration changed")
+	}
+	backupState := filepath.Join(absolute, "updates", id, "backup")
+	if err = backupPersistent(s, backupState); err != nil {
+		_ = finish("failed", err)
+		s.Close()
+		return err
+	}
+	// Stage beside the destination so the final rename remains on one filesystem.
+	replacement := p.Executable + ".new-" + id
+	backup := p.Executable + ".previous-" + id
+	if err = copyFile(p.Staged, replacement, 0700); err != nil {
+		_ = finish("failed", err)
+		s.Close()
+		return err
+	}
+	if err = os.Rename(p.Executable, backup); err != nil {
+		os.Remove(replacement)
+		_ = finish("failed", errors.New("cannot move the installed executable; stop external supervisors before updating"))
+		s.Close()
+		return err
+	}
+	if err = os.Rename(replacement, p.Executable); err != nil {
+		_ = os.Rename(backup, p.Executable)
+		_ = finish("failed", err)
+		s.Close()
+		return err
+	}
+	s.Close()
+	client, startErr := service.StartExecutable(absolute, p.Executable)
+	if startErr == nil {
+		transport := &http.Transport{Proxy: nil}
+		health := &http.Client{Timeout: 3 * time.Second, Transport: transport}
+		resp, e := health.Get("http://" + client.Instance.Address + "/readyz")
+		if e != nil {
+			startErr = errors.New("updated service is not ready")
+		} else {
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				startErr = errors.New("updated service readiness failed")
+			}
+		}
+		transport.CloseIdleConnections()
+	}
+	if startErr == nil {
+		var body []byte
+		body, startErr = client.Request("GET", "/api/status", nil)
+		if startErr == nil {
+			var info struct {
+				Version string `json:"version"`
+				DataDir string `json:"dataDir"`
+			}
+			if json.Unmarshal(body, &info) != nil || info.Version != p.Version || info.DataDir != absolute {
+				startErr = errors.New("updated service identity check failed")
+			}
+		}
+	}
+	if startErr == nil {
+		after, e := identity(absolute)
+		if e != nil || !reflect.DeepEqual(after, p.Identity) {
+			startErr = errors.New("updated service changed persistent configuration")
+		}
+	}
+	if startErr == nil {
+		// The new service owns the lock; atomically publish the helper's completion.
+		s = &store.Store{Dir: absolute}
+		if err = finish("succeeded", nil); err != nil {
+			return err
+		}
+		_ = os.Remove(backup)
+		_ = os.Remove(p.Staged)
+		return nil
+	}
+	if client != nil {
+		if err = service.Stop(absolute); err != nil {
+			return fmt.Errorf("update health check failed and new service could not stop: %w", err)
+		}
+	}
+	s, err = store.Open(absolute)
+	if err != nil {
+		return err
+	}
+	state.Phase = "rollback"
+	state.ChangedAt = time.Now().UTC()
+	_ = s.WriteJSON("updates/state.json", state)
+	failed := p.Executable + ".failed-" + id
+	if err = os.Rename(p.Executable, failed); err != nil {
+		s.Close()
+		return err
+	}
+	if err = os.Rename(backup, p.Executable); err != nil {
+		s.Close()
+		return err
+	}
+	if err = restorePersistent(s, backupState); err != nil {
+		_ = finish("failed", errors.New("previous binary restored but configuration restore failed"))
+		s.Close()
+		return err
+	}
+	_ = os.Remove(failed)
+	_ = finish("rolled_back", errors.New("new service failed health checks; previous executable restored"))
+	s.Close()
+	if _, err = service.StartExecutable(absolute, p.Executable); err != nil {
+		return fmt.Errorf("rollback restored executable but service restart failed: %w", err)
+	}
+	return nil
+}
+
+var persistentFiles = []string{"config.json", "control.key", "auth.json", "state/subscriptions.json", "state/schedules.json"}
+
+func backupPersistent(s *store.Store, dir string) error {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	backup := &store.Store{Dir: dir}
+	for _, name := range persistentFiles {
+		data, err := os.ReadFile(s.Path(name))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err = backup.Write(name, data); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func restorePersistent(s *store.Store, dir string) error {
+	for _, name := range persistentFiles {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if errors.Is(err, os.ErrNotExist) {
+			if err = os.Remove(s.Path(name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err = s.Write(name, data); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func VerifyLocalBinary(ctx context.Context, executable, version, target string) error {
+	return inspectBinary(ctx, executable, version, target)
+}

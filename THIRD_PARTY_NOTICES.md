@@ -7,7 +7,7 @@ Runtime dependencies are pinned by `go.sum` and `web/package-lock.json`:
 
 | Component | License | Source |
 | --- | --- | --- |
-| Go standard library / x/crypto / x/sys / x/term | BSD-3-Clause | https://go.dev/ |
+| Go standard library / x/crypto / x/sys / x/term / x/mod | BSD-3-Clause | https://go.dev/ |
 | gofrs/flock | BSD-3-Clause | https://github.com/gofrs/flock |
 | robfig/cron | MIT | https://github.com/robfig/cron |
 | go-yaml | MIT and Apache-2.0 | https://github.com/yaml/go-yaml |

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/liyw0205/edgepick/internal/app"
@@ -22,6 +23,7 @@ type Server struct {
 	App     *app.App
 	Assets  fs.FS
 	handler http.Handler
+	writeMu sync.Mutex
 }
 
 func New(a *app.App, assets fs.FS) *Server {
@@ -186,6 +188,17 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	s.authResponse(w, r, key, session, err)
 }
 func (s *Server) api(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "GET" && r.Method != "HEAD" {
+		s.writeMu.Lock()
+		defer s.writeMu.Unlock()
+	}
+	if r.Method != "GET" && r.Method != "HEAD" && r.URL.Path != "/api/control/shutdown" && s.App.Updater.Busy() {
+		fail(w, 409, "updating", "software update is running; wait for the service to reconnect")
+		return
+	}
+	if s.updateAPI(w, r) {
+		return
+	}
 	if s.scheduleAPI(w, r) {
 		return
 	}

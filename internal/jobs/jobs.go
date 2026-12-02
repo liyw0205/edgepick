@@ -48,6 +48,7 @@ type Manager struct {
 	Fetcher   source.Fetcher
 	OnPublish func(context.Context, config.Config, string) error
 	Families  func() (bool, bool)
+	Blocked   func() bool
 }
 
 func Open(s *store.Store) (*Manager, error) {
@@ -120,6 +121,9 @@ func (m *Manager) Start(c config.Config, profile string, publish ...bool) (Job, 
 func (m *Manager) StartKey(c config.Config, profile string, publish bool, key string) (Job, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.Blocked != nil && m.Blocked() {
+		return Job{}, errors.New("software update is running")
+	}
 	if key != "" {
 		for _, j := range m.jobs {
 			if j.RequestKey == key {
@@ -265,7 +269,7 @@ func (m *Manager) run(ctx context.Context, c config.Config, j Job) {
 			warnings = append(warnings, fmt.Sprintf("%s: ignored %d invalid entries", s.Name, len(parsed.Diagnostics)))
 		}
 		for _, candidate := range parsed.Candidates {
-			if !ipv4 && !candidate.IP.Is4() || !ipv6 && candidate.IP.Is6() {
+			if !ipv4 && candidate.IP.Is4() || !ipv6 && candidate.IP.Is6() {
 				continue
 			}
 			candidates = append(candidates, candidate)

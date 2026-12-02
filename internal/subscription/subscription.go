@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/liyw0205/edgepick/internal/config"
@@ -48,6 +49,8 @@ type Manager struct {
 	items      []Subscription
 	Results    func(string, string) (model.Snapshot, error)
 	Verify     func(context.Context, model.Candidate, config.Optimization, config.Edgetunnel) error
+	Blocked    func() bool
+	active     atomic.Bool
 }
 
 func Open(s *store.Store, results func(string, string) (model.Snapshot, error)) (*Manager, error) {
@@ -243,6 +246,11 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (Sub
 	}
 	m.generateMu.Lock()
 	defer m.generateMu.Unlock()
+	m.active.Store(true)
+	defer m.active.Store(false)
+	if m.Blocked != nil && m.Blocked() {
+		return Subscription{}, errors.New("software update is running")
+	}
 	m.mu.Lock()
 	var s Subscription
 	for _, item := range m.items {
@@ -386,3 +394,5 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (Sub
 	}
 	return cloneItem(s, false), nil
 }
+
+func (m *Manager) Busy() bool { return m.active.Load() }

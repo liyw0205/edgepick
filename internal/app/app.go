@@ -18,6 +18,7 @@ import (
 	"github.com/liyw0205/edgepick/internal/scheduler"
 	"github.com/liyw0205/edgepick/internal/store"
 	"github.com/liyw0205/edgepick/internal/subscription"
+	"github.com/liyw0205/edgepick/internal/updater"
 )
 
 var ErrConflict = errors.New("configuration changed; reload before saving")
@@ -29,6 +30,7 @@ type App struct {
 	Jobs            *jobs.Manager
 	Subscriptions   *subscription.Manager
 	Scheduler       *scheduler.Manager
+	Updater         *updater.Manager
 	config          config.Config
 	ControlKey      string
 	InstanceID      string
@@ -40,7 +42,7 @@ type App struct {
 	shutdownOnce    sync.Once
 }
 
-func Open(dir, version string) (*App, error) {
+func Open(dir, version string, target ...string) (*App, error) {
 	s, err := store.Open(dir)
 	if err != nil {
 		return nil, err
@@ -77,10 +79,28 @@ func Open(dir, version string) (*App, error) {
 	}
 	a := &App{Store: s, Auth: authManager, Jobs: jobManager, config: c, ControlKey: key, InstanceID: store.Secret(), Bootstrap: bootstrap, Version: version, StartedAt: time.Now(), Shutdown: make(chan struct{})}
 	a.ListeningServer = c.Server
+	targetName := ""
+	if len(target) > 0 {
+		targetName = target[0]
+	}
+	a.Updater, err = updater.Open(s, version, targetName)
+	if err != nil {
+		a.Jobs.Close()
+		return nil, err
+	}
+	a.Updater.Shutdown = a.RequestShutdown
+	a.Jobs.Blocked = a.Updater.Busy
 	a.Subscriptions, err = subscription.Open(s, a.Jobs.Results)
 	if err != nil {
 		a.Jobs.Close()
 		return nil, err
+	}
+	a.Subscriptions.Blocked = a.Updater.Busy
+	a.Updater.Begin = func() error {
+		if a.Jobs.Active() != "" || a.Subscriptions.Busy() {
+			return errors.New("wait for optimization and subscription generation to finish before updating")
+		}
+		return nil
 	}
 	a.Jobs.OnPublish = func(ctx context.Context, c config.Config, profile string) error {
 		for _, sub := range a.Subscriptions.List() {
@@ -100,14 +120,31 @@ func Open(dir, version string) (*App, error) {
 		a.Jobs.Close()
 		return nil, err
 	}
+	a.Scheduler.Paused = a.Updater.Busy
 	a.Scheduler.Run()
 	ok = true
 	return a, nil
 }
 
-func (a *App) Close() error          { a.Scheduler.Close(); a.Jobs.Close(); return a.Store.Close() }
+func (a *App) Close() error {
+	a.Updater.Close()
+	a.Scheduler.Close()
+	a.Jobs.Close()
+	return a.Store.Close()
+}
 func (a *App) Config() config.Config { a.mu.RLock(); defer a.mu.RUnlock(); return a.config.Clone() }
-func (a *App) RequestShutdown()      { a.shutdownOnce.Do(func() { close(a.Shutdown) }) }
+func (a *App) StartUpdate(tag string, revision int64) (updater.State, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if revision != a.config.Revision {
+		return updater.State{}, ErrConflict
+	}
+	if a.config.Server != a.ListeningServer {
+		return updater.State{}, errors.New("restart the service to apply listener changes before updating")
+	}
+	return a.Updater.Install(tag)
+}
+func (a *App) RequestShutdown() { a.shutdownOnce.Do(func() { close(a.Shutdown) }) }
 func (a *App) CheckControl(key string) bool {
 	return subtle.ConstantTimeCompare([]byte(key), []byte(a.ControlKey)) == 1
 }
@@ -157,6 +194,9 @@ func merge(target, patch map[string]any) {
 func (a *App) PatchConfig(patch map[string]any) (config.Config, bool, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.Updater.Busy() {
+		return config.Config{}, false, errors.New("configuration is locked during software update")
+	}
 	rawRevision, ok := patch["revision"].(float64)
 	if !ok || rawRevision != float64(a.config.Revision) {
 		return config.Config{}, false, ErrConflict

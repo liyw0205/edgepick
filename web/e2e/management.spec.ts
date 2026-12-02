@@ -24,6 +24,8 @@ test.beforeEach(async ({ page }) => {
     if (path === 'clients') return json({ items: [] })
     if (path === 'sources') return json({ items: [] })
     if (path === 'schedules') return json({ items: [] })
+    if (path === 'update/state') return json({})
+    if (path === 'update') return json({ current:'v0.1.0',latest:'v0.2.0',target:'linux-amd64',available:true,installable:true,notes:'Fixture release notes',state:{} })
     if (path === 'events') return route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': fixture\n\n' })
     return json({ error: { message: `unhandled fixture route ${path}` } }, 404)
   })
@@ -51,13 +53,13 @@ for (const width of [320, 390, 768, 1024, 1440]) {
     await page.getByLabel('确认 Token').fill('this-is-a-long-fixture-token')
     await page.getByRole('button', { name: '保存并进入' }).click()
     await expect(page.getByRole('heading', { name: '概览' })).toBeVisible()
-    for (const view of ['optimize', 'results', 'sources', 'subscriptions', 'schedules', 'settings']) {
+    for (const view of ['optimize', 'results', 'sources', 'subscriptions', 'schedules', 'settings', 'update']) {
       if (width < 1024) await page.getByRole('button', { name: '打开导航' }).click()
-      const names: Record<string, string> = { optimize: '优选任务', results: 'IP 结果', sources: '来源管理', subscriptions: '订阅管理', schedules: '定时任务', settings: '设置' }
+      const names: Record<string, string> = { optimize: '优选任务', results: 'IP 结果', sources: '来源管理', subscriptions: '订阅管理', schedules: '定时任务', settings: '设置', update:'程序更新' }
       const name = names[view]
       await page.getByRole('button', { name }).click()
       await expect(page.locator('.page-heading h1')).toHaveText(name)
-      if (view === 'subscriptions') await expect(page.getByText('EdgePick official')).toBeVisible()
+      if (view === 'subscriptions') await expect(page.getByLabel('订阅名称', { exact: true })).toHaveValue('EdgePick official')
       if (view === 'schedules') await expect(page.getByText('暂无计划任务')).toBeVisible()
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
       expect(overflow, `${view} overflows at ${width}px`).toBe(false)

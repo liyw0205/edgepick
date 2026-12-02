@@ -76,7 +76,7 @@ func (c *Client) Request(method, path string, body any) ([]byte, error) {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	client := *c.http
-	if strings.HasSuffix(path, "/generate") || strings.HasSuffix(path, "/refresh") {
+	if strings.HasSuffix(path, "/generate") || strings.HasSuffix(path, "/refresh") || strings.HasPrefix(path, "/api/update?") {
 		client.Timeout = 5 * time.Minute
 	}
 	resp, err := client.Do(req)
@@ -102,6 +102,16 @@ func (c *Client) Request(method, path string, body any) ([]byte, error) {
 	return data, nil
 }
 func Start(dir string) (*Client, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	return StartExecutable(dir, executable)
+}
+
+func Detach(cmd *exec.Cmd) { detach(cmd) }
+
+func StartExecutable(dir, executable string) (*Client, error) {
 	if c, err := Connect(dir); err == nil {
 		return c, nil
 	}
@@ -127,10 +137,6 @@ func Start(dir string) (*Client, error) {
 		return nil, err
 	}
 	defer f.Close()
-	executable, err := os.Executable()
-	if err != nil {
-		return nil, err
-	}
 	cmd := exec.Command(executable, "--data-dir", dir, "serve")
 	cmd.Stdin = nil
 	cmd.Stdout = f

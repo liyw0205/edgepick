@@ -23,6 +23,7 @@ import (
 	"github.com/liyw0205/edgepick/internal/config"
 	"github.com/liyw0205/edgepick/internal/server"
 	"github.com/liyw0205/edgepick/internal/service"
+	"github.com/liyw0205/edgepick/internal/updater"
 	"github.com/liyw0205/edgepick/web"
 	"golang.org/x/term"
 )
@@ -39,6 +40,13 @@ func main() {
 	}
 }
 func run(args []string) error {
+	if len(args) == 2 && args[0] == "__update-helper" {
+		dir := os.Getenv("EDGEPICK_UPDATE_DIR")
+		if dir == "" {
+			return errors.New("update helper requires a local update directory")
+		}
+		return updater.RunHelper(dir, args[1])
+	}
 	dir := os.Getenv("EDGEPICK_DATA_DIR")
 	if dir == "" {
 		dir = ".cfip"
@@ -71,6 +79,8 @@ func run(args []string) error {
 		return nil
 	}
 	switch rest[0] {
+	case "update":
+		return updateCommand(dir, rest[1:])
 	case "optimize", "results", "subscriptions", "schedule":
 		return operation(dir, rest)
 	case "help", "--help", "-h":
@@ -187,7 +197,7 @@ func run(args []string) error {
 	}
 }
 func help() {
-	fmt.Println("EdgePick " + version + "\n\nUsage: edgepick [--data-dir PATH] [--no-color] <command>\n\n  serve                 前台运行\n  start|stop|restart     后台服务管理\n  status                服务状态\n  optimize              优选；--profile official|relay --publish --json\n  results               导出；--profile official|relay --format txt|csv|json\n  subscriptions         generate|urls ID；--base-url http://IP:19199\n  schedule              list|add|enable|disable|remove\n  config show|example   查看脱敏配置 / 默认模板\n  config set KEY VALUE  修改配置；VALUE 为 - 时读取标准输入\n  auth reset            重置管理 Token\n  version               版本信息\n\n无参数且有终端时进入中文菜单。默认端口 19199，数据目录 $PWD/.cfip。")
+	fmt.Println("EdgePick " + version + "\n\nUsage: edgepick [--data-dir PATH] [--no-color] <command>\n\n  serve                 前台运行\n  start|stop|restart     后台服务管理\n  status                服务状态\n  optimize              优选；--profile official|relay --publish --json\n  results               导出；--profile official|relay --format txt|csv|json\n  subscriptions         generate|urls ID；--base-url http://IP:19199\n  schedule              list|add|enable|disable|remove\n  update                check|install|status；--version TAG\n  config show|example   查看脱敏配置 / 默认模板\n  config set KEY VALUE  修改配置；VALUE 为 - 时读取标准输入\n  auth reset            重置管理 Token\n  version               版本信息\n\n无参数且有终端时进入中文菜单。默认端口 19199，数据目录 $PWD/.cfip。")
 }
 func pretty(b []byte) {
 	var v any
@@ -199,7 +209,7 @@ func pretty(b []byte) {
 	}
 }
 func serve(dir string) error {
-	a, err := app.Open(dir, version)
+	a, err := app.Open(dir, version, target)
 	if err != nil {
 		return err
 	}
@@ -273,7 +283,7 @@ func menu(dir string, noColor bool) error {
 		if !noColor {
 			title = "\033[36m" + title + "\033[0m"
 		}
-		fmt.Println("\n" + title + "\n1 启动服务   2 服务状态   3 停止服务\n4 查看配置   5 修改 HOST / UUID / WS / 端口\n6 重置管理 Token\n7 优选 IP    8 查看结果   9 生成订阅\n10 订阅链接  11 计划任务\n0 退出菜单")
+		fmt.Println("\n" + title + "\n1 启动服务   2 服务状态   3 停止服务\n4 查看配置   5 修改 HOST / UUID / WS / 端口\n6 重置管理 Token\n7 优选 IP    8 查看结果   9 生成订阅\n10 订阅链接  11 计划任务  12 更新程序\n0 退出菜单")
 		fmt.Print("> ")
 		line, err := reader.ReadString('\n')
 		if err != nil {
@@ -362,6 +372,15 @@ func menu(dir string, noColor bool) error {
 				args = append(args, strings.TrimSpace(id))
 			}
 			actionErr = operation(dir, args)
+		case "12":
+			actionErr = updateCommand(dir, []string{"check"})
+			if actionErr == nil {
+				fmt.Print("安装最新稳定版并重启? [y/N]: ")
+				line, _ := reader.ReadString('\n')
+				if strings.EqualFold(strings.TrimSpace(line), "y") {
+					actionErr = updateCommand(dir, []string{"install"})
+				}
+			}
 		default:
 			fmt.Println("请选择菜单编号")
 		}

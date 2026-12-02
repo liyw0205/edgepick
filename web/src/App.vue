@@ -7,6 +7,7 @@ import Results from './components/Results.vue'
 import Sources from './components/Sources.vue'
 import Subscriptions from './components/Subscriptions.vue'
 import Schedules from './components/Schedules.vue'
+import Update from './components/Update.vue'
 
 const state = ref<'loading'|'setup'|'login'|'ready'>('loading')
 const page = ref('overview')
@@ -25,6 +26,7 @@ const jobs=ref<any[]>([])
 let events:EventSource|undefined
 const jobRevision=computed(()=>JSON.stringify(jobs.value.map(j=>[j.id,j.state])))
 const nav = [ { id:'overview', name:'概览', icon:LayoutDashboard },{id:'optimize',name:'优选任务',icon:Zap},{id:'results',name:'IP 结果',icon:Database},{id:'sources',name:'来源管理',icon:Globe},{id:'subscriptions',name:'订阅管理',icon:Link},{id:'schedules',name:'定时任务',icon:CalendarClock}, { id:'settings', name:'设置', icon:Settings }, { id:'account', name:'管理认证', icon:ShieldCheck } ]
+nav.push({id:'update',name:'程序更新',icon:RefreshCw})
 const title = computed(() => nav.find(n=>n.id===page.value)?.name || '概览')
 
 async function action(fn:()=>Promise<void>) {
@@ -103,6 +105,7 @@ onMounted(()=>{initialize();window.addEventListener('edgepick-unauthorized',()=>
         <Sources v-if="page==='sources'&&config" :config="config" @updated="config=$event"/>
         <Subscriptions v-if="page==='subscriptions'&&config" :config="config"/>
         <Schedules v-if="page==='schedules'"/>
+        <Update v-if="page==='update'&&config" :config="config" :current-version="status.version"/>
         <form v-if="page==='settings'&&config" @submit.prevent="saveConfig">
           <section class="section"><h2>edgetunnel</h2><div class="form-grid"><label>HOST<input v-model="config.edgetunnel.host" placeholder="worker.example.com" spellcheck="false"/></label><label>UUID<span class="input-action"><input v-model="uuid" type="password" :placeholder="config.uuidConfigured?'已配置，留空保留':'尚未配置'" autocomplete="new-password"/><KeyRound :size="18"/></span></label><label>WebSocket 路径<input v-model="config.edgetunnel.wsPath" spellcheck="false"/></label><label>TLS Server Name<input v-model="config.edgetunnel.serverName" :placeholder="config.edgetunnel.host" spellcheck="false"/></label></div><label class="check"><input v-model="clearUUID" type="checkbox"/>清除已保存的 UUID</label></section>
           <section class="section"><h2>服务监听</h2><div class="form-grid"><label>监听 IP<input v-model="config.server.bind"/></label><label>端口<input v-model.number="config.server.port" type="number" min="1" max="65535" required/></label><label class="wide">对外访问地址<input v-model="config.server.publicBaseUrl" type="url" placeholder="https://pick.example.com"/></label></div></section>

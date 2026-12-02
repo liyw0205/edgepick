@@ -41,6 +41,7 @@ type Manager struct {
 	Config   func() config.Config
 	StartJob func(config.Config, string, bool, string) (jobs.Job, error)
 	Now      func() time.Time
+	Paused   func() bool
 	stop     chan struct{}
 	wg       sync.WaitGroup
 	once     sync.Once
@@ -195,6 +196,9 @@ func (m *Manager) Remove(id string) error {
 func (m *Manager) Tick() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.Paused != nil && m.Paused() {
+		return
+	}
 	now := m.Now().UTC()
 	for i, s := range m.items {
 		if !s.Enabled || s.NextAt.After(now) {

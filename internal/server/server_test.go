@@ -77,6 +77,9 @@ func TestAuthenticationAndConfigurationFlow(t *testing.T) {
 	if w = request("GET", "/api/config", nil, nil); w.Code != 200 {
 		t.Fatal("session unauthorized")
 	}
+	if w = request("POST", "/api/update/install", map[string]any{"version": "v0.2.0"}, nil); w.Code != 409 {
+		t.Fatal("update accepted without configuration revision")
+	}
 	patch := map[string]any{"revision": 1, "edgetunnel": map[string]string{"host": "worker.example.net", "uuid": "12345678-1234-4234-8234-123456789abc"}}
 	if w = request("PATCH", "/api/config", patch, map[string]string{"X-CSRF-Token": ""}); w.Code != 403 {
 		t.Fatal("missing CSRF accepted")

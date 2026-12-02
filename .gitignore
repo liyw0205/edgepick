@@ -1,5 +1,6 @@
 # Local development plans must never enter Git or release packages.
 /docs/
+/.ai-memory/
 
 # Runtime state and secrets, including nested fixture work directories.
 .cfip/
