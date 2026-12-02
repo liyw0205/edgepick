@@ -2,12 +2,12 @@
 
 Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
-当前为 **v0.1.0-rc.7 候选版本**。版本资产和校验文件由 tag 工作流打包发布，见 [Releases](https://github.com/liyw0205/edgepick/releases)。安装候选版需明确指定版本。
+当前为 **v0.1.0-rc.8 候选版本**。版本资产和校验文件由 tag 工作流打包发布，见 [Releases](https://github.com/liyw0205/edgepick/releases)。安装候选版需明确指定版本。
 
 - Go 单文件程序，内嵌响应式 Web 管理界面，同时提供彩色终端菜单。
 - 默认端口 **19199**，可配置；运行数据保存在工作目录的 `.cfip/`。
 - 官方优选与中转优选，默认 IPv4、HTTPS 443/8443，可选择 IPv6 与其他 HTTP/HTTPS 端口。
-- 并发测延迟、去重、默认保存前 50；支持手动优选和定时优选。
+- 并发测延迟、去重、默认保存前 50，每地区最多 10；支持手动优选和定时优选。
 - VLESS + WebSocket 订阅，支持 V2Ray、Mihomo/Clash Meta、sing-box；`/sub` 自动选择格式。
 - 首次设置管理 Token，订阅使用独立密钥；支持客户端导入和复制链接。
 - Linux、Android/Termux、Windows 和 macOS 独立发行包；菜单、命令行和网页共用校验/回滚更新器。
@@ -18,7 +18,7 @@ Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.sh -o edgepick-install.sh
-sh edgepick-install.sh --version v0.1.0-rc.7 --start
+sh edgepick-install.sh --version v0.1.0-rc.8 --start
 ./bin/edgepick
 ```
 
@@ -26,7 +26,7 @@ Windows PowerShell：
 
 ```powershell
 Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.ps1 -OutFile edgepick-install.ps1
-./edgepick-install.ps1 -Version v0.1.0-rc.7 -Start
+./edgepick-install.ps1 -Version v0.1.0-rc.8 -Start
 ./bin/edgepick.exe
 ```
 
@@ -48,11 +48,15 @@ Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scrip
 ./bin/edgepick update check
 ./bin/edgepick update sources
 ./bin/edgepick update test --source gh-proxy
-./bin/edgepick update install --version v0.1.0-rc.7 --source gh-proxy
+./bin/edgepick update install --version v0.1.0-rc.8 --source gh-proxy
 ./bin/edgepick stop
 ```
 
 无参数在终端进入菜单。网页可管理来源、端口、定时计划、订阅、Token 和更新。`update` 默认跟随当前版本：候选版检查包含候选版的发行列表，稳定版仅检查稳定版；支持明确选择通道或版本，仅安装比当前版本新的版本。运行中的服务请使用更新器，重新运行安装器会要求先停止服务。默认不安装系统启动项，Linux/Termux/Windows/macOS 的持久运行需按实际环境配置，并保留相同的绝对数据目录。
+
+优选页的“每地区保留数”默认 10，设为 0 不限制，设为 5 则每地区最多保留排序指标最低的 5 个端点。先排序、去重并应用地区上限，再取总保留数（默认 50），不会从同一地区补足名额；合格地区不足时结果可能少于 50。地区按 IP 结果中显示的中文 trace 地区分组，同城数据中心共用名额，“未知地区”也共用一个名额组。这是地区分散策略，不是带宽测速。官方、中转、手动与定时优选共用此设置；旧配置缺少该字段时默认 10，显式保存的 0 会保留。只影响后续优选，不改变已有结果或订阅。
+
+终端菜单“13 优选保留设置”可修改，或使用 `./bin/edgepick config set optimization.perRegionLimit 5`；恢复不限制使用 `./bin/edgepick config set optimization.perRegionLimit 0`。
 
 “程序更新”提供版本列表、更新日志和“下载源”窗口。版本信息始终通过 GitHub 直连获取，加速源仅用于发行包及 SHA-256 校验文件的下载。下载前可临时选择内置源，不保存加速源配置；默认 GitHub 直连。批量测速只发出 HEAD 请求测响应延迟，不下载或解析文件，每个源最多 10000ms，最多三个并发。旧配置中的下载源不再生效。更新通道仍保存在 `.cfip/config.json`，终端可用 `config set update.channel prerelease` 修改。
 

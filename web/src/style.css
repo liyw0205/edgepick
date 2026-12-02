@@ -80,6 +80,7 @@ summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .config-fold > summary > svg:first-child { color: #287268; }
 .config-fold strong { font-size: 14px; }
 .config-fold small { text-align: right; overflow-wrap: anywhere; }
+.config-fold small > span { white-space: nowrap; }
 .config-fold[open] > summary .chevron { transform: rotate(180deg); }
 .fold-body { padding: 4px 0 18px; }
 .optimize-form .check + .check { margin-top: 8px; }

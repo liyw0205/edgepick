@@ -34,6 +34,7 @@ type Optimization struct {
 	ConnectTimeoutMs        int     `json:"connectTimeoutMs"`
 	ProbeTimeoutMs          int     `json:"probeTimeoutMs"`
 	TopN                    int     `json:"topN"`
+	PerRegionLimit          int     `json:"perRegionLimit"`
 	MaxLossPercent          float64 `json:"maxLossPercent"`
 	SortMetric              string  `json:"sortMetric"`
 	VerifyWSBeforePublish   bool    `json:"verifyWsBeforePublish"`
@@ -70,7 +71,7 @@ func Default() Config {
 		SchemaVersion: 1, Revision: 1, Server: Server{Bind: "0.0.0.0", Port: 19199},
 		Edgetunnel:   Edgetunnel{WSPath: "/"},
 		Update:       updater.ChannelSettings{Channel: "auto"},
-		Optimization: Optimization{ActiveProfile: "official", Workers: 64, Samples: 3, ConnectTimeoutMs: 2000, ProbeTimeoutMs: 5000, TopN: 50, SortMetric: "tcpMeanMs", VerifyWSBeforePublish: true, CandidateLimitPerFamily: 8192},
+		Optimization: Optimization{ActiveProfile: "official", Workers: 64, Samples: 3, ConnectTimeoutMs: 2000, ProbeTimeoutMs: 5000, TopN: 50, PerRegionLimit: 10, SortMetric: "tcpMeanMs", VerifyWSBeforePublish: true, CandidateLimitPerFamily: 8192},
 		Profiles: map[string]Profile{
 			"official": {Family: "ipv4", HTTPPorts: []int{}, HTTPSPorts: []int{443, 8443}, SourceIDs: []string{"official-v4", "official-v6"}, RespectDeclaredPorts: true},
 			"relay":    {Family: "ipv4", HTTPPorts: []int{}, HTTPSPorts: []int{443, 8443}, SourceIDs: []string{"builtin-relay"}, RespectDeclaredPorts: true},
@@ -126,6 +127,9 @@ func (c Config) Validate() error {
 	o := c.Optimization
 	if o.Workers < 1 || o.Workers > 512 || o.Samples < 1 || o.Samples > 10 || o.TopN < 1 || o.TopN > 1000 || o.CandidateLimitPerFamily < 1 || o.CandidateLimitPerFamily > 65536 {
 		return errors.New("workers/samples/topN/candidate limit out of range")
+	}
+	if o.PerRegionLimit < 0 || o.PerRegionLimit > 1000 {
+		return errors.New("perRegionLimit must be between 0 and 1000")
 	}
 	if o.ConnectTimeoutMs < 100 || o.ConnectTimeoutMs > 60000 || o.ProbeTimeoutMs < o.ConnectTimeoutMs || o.ProbeTimeoutMs > 120000 || o.MaxLossPercent < 0 || o.MaxLossPercent > 99 {
 		return errors.New("invalid timeout or loss threshold")

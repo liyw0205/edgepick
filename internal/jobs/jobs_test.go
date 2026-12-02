@@ -3,6 +3,11 @@ package jobs
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -81,6 +86,92 @@ func TestTaskSnapshotsConflictsAndFailurePreservation(t *testing.T) {
 	}
 	if _, err = m.Results("relay", "../../auth"); err == nil {
 		t.Fatal("unsafe snapshot path accepted")
+	}
+}
+
+func TestRegionQuotaAppliedToPublishedSnapshotsAndExport(t *testing.T) {
+	for _, profile := range []string{"official", "relay"} {
+		for _, quota := range []int{0, 5, 10} {
+			t.Run(fmt.Sprintf("%s/%d", profile, quota), func(t *testing.T) {
+				s, err := store.Open(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer s.Close()
+				m, err := Open(s)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer m.Close()
+				m.Families = func() (bool, bool) { return true, true }
+				c := config.Default()
+				c.Optimization.ActiveProfile = profile
+				c.Optimization.PerRegionLimit = quota
+				var content strings.Builder
+				for i := 1; i <= 60; i++ {
+					fmt.Fprintf(&content, "192.0.2.%d/32\n", i)
+				}
+				if profile == "relay" {
+					c.Sources = []config.Source{{ID: "fixture", Kind: "text", Content: content.String(), Enabled: true}}
+				} else {
+					fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, content.String()) }))
+					defer fixture.Close()
+					c.Sources = []config.Source{{ID: "official-v4", Kind: "official", URL: fixture.URL, Enabled: true}}
+					m.Fetcher.Client = fixture.Client()
+				}
+				p := c.Profiles[profile]
+				p.SourceIDs = []string{c.Sources[0].ID}
+				c.Profiles[profile] = p
+				m.Probe = func(_ context.Context, candidate model.Candidate, _ config.Optimization) (model.Result, error) {
+					i := int(candidate.IP.As4()[3])
+					colo := "HKG"
+					if i > 40 {
+						colo = "NRT"
+					}
+					return model.Result{Candidate: candidate, Colo: colo, TCPMeanMs: float64(i), TraceVerified: true}, nil
+				}
+				job, err := m.Start(c, profile)
+				if err != nil {
+					t.Fatal(err)
+				}
+				deadline := time.Now().Add(5 * time.Second)
+				for m.Active() != "" && time.Now().Before(deadline) {
+					time.Sleep(time.Millisecond)
+				}
+				finished, _ := m.Get(job.ID)
+				if finished.State != "succeeded" {
+					t.Fatalf("%+v", finished)
+				}
+				snapshot, err := m.Results(profile, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := 50
+				if quota > 0 {
+					want = quota * 2
+				}
+				if len(snapshot.Results) != want || finished.ResultCount != want {
+					t.Fatalf("got %d results, want %d", len(snapshot.Results), want)
+				}
+				counts := map[string]int{}
+				for _, r := range snapshot.Results {
+					counts[r.Region]++
+					if r.Source != profile {
+						t.Fatal("wrong source in snapshot")
+					}
+				}
+				if quota > 0 && (counts["中国香港"] != quota || counts["日本东京"] != quota) {
+					t.Fatalf("region counts: %v", counts)
+				}
+				exported, err := os.ReadFile(s.Path("ip_test.txt"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(exported) != string(Export(snapshot.Results)) {
+					t.Fatal("export did not use region-filtered snapshot")
+				}
+			})
+		}
 	}
 }
 

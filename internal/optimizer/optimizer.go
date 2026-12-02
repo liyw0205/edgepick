@@ -8,6 +8,7 @@ import (
 	"github.com/liyw0205/edgepick/internal/config"
 	"github.com/liyw0205/edgepick/internal/model"
 	"github.com/liyw0205/edgepick/internal/probe"
+	"github.com/liyw0205/edgepick/internal/region"
 )
 
 type Progress struct {
@@ -71,7 +72,7 @@ send:
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	return Rank(results, options.SortMetric, 0), nil
+	return Rank(results, options.SortMetric, 0, 0), nil
 }
 func Metric(r model.Result, name string) float64 {
 	switch name {
@@ -83,7 +84,7 @@ func Metric(r model.Result, name string) float64 {
 		return r.TCPMeanMs
 	}
 }
-func Rank(results []model.Result, metric string, limit int) []model.Result {
+func Rank(results []model.Result, metric string, limit, perRegionLimit int) []model.Result {
 	out := append([]model.Result(nil), results...)
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]
@@ -102,6 +103,7 @@ func Rank(results []model.Result, metric string, limit int) []model.Result {
 		return a.Port < b.Port
 	})
 	seen := map[string]bool{}
+	regions := map[string]int{}
 	ranked := []model.Result{}
 	for _, r := range out {
 		key := r.IP.Unmap().String() + "/" + r.Scheme
@@ -109,6 +111,14 @@ func Rank(results []model.Result, metric string, limit int) []model.Result {
 			continue
 		}
 		seen[key] = true
+		// Apply region quotas before the global limit so slower regions can fill it.
+		if perRegionLimit > 0 {
+			name := region.Name(r.Colo)
+			if regions[name] >= perRegionLimit {
+				continue
+			}
+			regions[name]++
+		}
 		ranked = append(ranked, r)
 		if limit > 0 && len(ranked) >= limit {
 			break

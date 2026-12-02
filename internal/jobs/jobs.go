@@ -296,7 +296,7 @@ func (m *Manager) run(ctx context.Context, c config.Config, j Job) {
 		m.finish(j.ID, err, 0)
 		return
 	}
-	results = optimizer.Rank(results, options.SortMetric, options.TopN)
+	results = optimizer.Rank(results, options.SortMetric, options.TopN, options.PerRegionLimit)
 	if len(results) == 0 {
 		m.finish(j.ID, errors.New("no endpoint passed validation; previous results preserved"), 0)
 		return

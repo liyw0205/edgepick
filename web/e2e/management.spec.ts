@@ -4,7 +4,7 @@ const config = {
   schemaVersion: 1, revision: 1,
   server: { bind: '0.0.0.0', port: 19199, publicBaseUrl: '' },
   edgetunnel: { host: 'long-hostname-for-responsive-layout.example.com', wsPath: '/very-long-path?ed=2560&key='+ 'x'.repeat(120), serverName: '' }, uuidConfigured: false,
-  optimization: { activeProfile: 'official', workers: 64, samples: 3, connectTimeoutMs: 2000, probeTimeoutMs: 5000, topN: 50, maxLossPercent: 0, sortMetric: 'tcpMeanMs', verifyWsBeforePublish: true, candidateLimitPerFamily: 8192 },
+  optimization: { activeProfile: 'official', workers: 64, samples: 3, connectTimeoutMs: 2000, probeTimeoutMs: 5000, topN: 50, perRegionLimit: 10, maxLossPercent: 0, sortMetric: 'tcpMeanMs', verifyWsBeforePublish: true, candidateLimitPerFamily: 8192 },
   profiles: { official: { family: 'ipv4', httpPorts: [], httpsPorts: [443, 8443], sourceIds: ['official-v4', 'official-v6'], respectDeclaredPorts: true }, relay: { family: 'ipv4', httpPorts: [], httpsPorts: [443, 8443], sourceIds: ['builtin-relay'], respectDeclaredPorts: true } },
   sources: [],
   update: {channel:'auto'},
@@ -80,12 +80,47 @@ for (const width of [320, 390, 768, 900, 1024, 1440]) {
         await expect(page.getByLabel('并发数')).toBeHidden()
         await page.locator('summary').filter({hasText:'延迟测试'}).click()
         await expect(page.getByLabel('并发数')).toBeVisible()
+        await expect(page.getByLabel('每地区保留数')).toHaveValue('10')
       }
       if (view === 'schedules') await expect(page.getByText('暂无计划任务')).toBeVisible()
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
       expect(overflow, `${view} overflows at ${width}px`).toBe(false)
       if (['subscriptions','update'].includes(view)) {await page.evaluate(()=>window.scrollTo(0,0));await page.screenshot({path:test.info().outputPath(`${view}-${width}.png`),fullPage:true,animations:'disabled'})}
     }
+  })
+}
+
+for (const width of [320,390,1440]) {
+  test(`per-region limit can be disabled and saved at ${width}px`, async ({page},testInfo)=>{
+    await page.setViewportSize({width,height:800})
+    let saved=structuredClone(config)
+    await page.route('**/api/config',route=>{
+      if(route.request().method()==='PATCH')saved={...route.request().postDataJSON(),revision:saved.revision+1}
+      return route.fulfill({json:route.request().method()==='PATCH'?{config:saved}:saved})
+    })
+    await page.goto('/optimize')
+    await page.getByLabel('Token',{exact:true}).fill('fixture8');await page.getByLabel('确认 Token').fill('fixture8');await page.getByRole('button',{name:'保存并进入'}).click()
+    await page.locator('summary').filter({hasText:'延迟测试'}).click()
+    const limit=page.getByLabel('每地区保留数')
+    await expect(limit).toHaveValue('10')
+    for(const invalid of ['-1','1001','1.5']){
+      await limit.fill(invalid)
+      expect(await limit.evaluate((el:HTMLInputElement)=>el.checkValidity())).toBe(false)
+    }
+    for(const value of ['0','5']){
+      await limit.fill(value)
+      await page.getByRole('button',{name:'保存配置',exact:true}).click()
+      await expect(page.getByRole('status')).toHaveText('优选配置已保存')
+      expect(saved.optimization.perRegionLimit).toBe(Number(value))
+      await expect(page.locator('summary').filter({hasText:'延迟测试'})).toContainText(value==='0'?'地区不限':'每地区 5')
+      await page.reload()
+      // The fixture requires setup for every new browser page.
+      await page.getByLabel('Token',{exact:true}).fill('fixture8');await page.getByLabel('确认 Token').fill('fixture8');await page.getByRole('button',{name:'保存并进入'}).click()
+      await page.locator('summary').filter({hasText:'延迟测试'}).click()
+      await expect(limit).toHaveValue(value)
+    }
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth)).toBe(false)
+    await page.screenshot({path:testInfo.outputPath(`region-limit-${width}.png`),fullPage:true,animations:'disabled'})
   })
 }
 

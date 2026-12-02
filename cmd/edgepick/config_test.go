@@ -51,3 +51,43 @@ func TestConfigOfflineWithOccupiedPort(t *testing.T) {
 		t.Fatalf("configuration was not preserved: port=%d revision=%d", saved.Server.Port, saved.Revision)
 	}
 }
+
+func TestRegionLimitCLIAndMenu(t *testing.T) {
+	dir := t.TempDir()
+	for _, value := range []string{"0", "5"} {
+		if err := configCommand(dir, []string{"set", "optimization.perRegionLimit", value}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, value := range []string{"-1", "1001", "1.5"} {
+		if err := configCommand(dir, []string{"set", "optimization.perRegionLimit", value}); err == nil {
+			t.Fatalf("invalid limit %s accepted", value)
+		}
+	}
+	stdin, err := os.CreateTemp(t.TempDir(), "menu")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdin.Close()
+	if _, err = stdin.WriteString("13\nperRegionLimit\n0\n0\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = stdin.Seek(0, 0); err != nil {
+		t.Fatal(err)
+	}
+	previous := os.Stdin
+	os.Stdin = stdin
+	defer func() { os.Stdin = previous }()
+	if err = menu(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	saved, err := config.Load(s)
+	if err != nil || saved.Optimization.PerRegionLimit != 0 || saved.Optimization.TopN != 50 {
+		t.Fatal("terminal menu did not preserve the region limit")
+	}
+}

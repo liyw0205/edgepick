@@ -44,6 +44,33 @@ func TestOpenIdleDoesNotRunOverdueSchedules(t *testing.T) {
 	}
 }
 
+func TestRegionLimitPatchValidationAndPersistence(t *testing.T) {
+	dir := t.TempDir()
+	a, err := OpenIdle(dir, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	for _, value := range []float64{0, 5, 10} {
+		revision := a.Config().Revision
+		next, restart, err := a.PatchConfig(map[string]any{"revision": float64(revision), "optimization": map[string]any{"perRegionLimit": value}})
+		if err != nil || restart || next.Optimization.PerRegionLimit != int(value) {
+			t.Fatalf("patch: %v %v %+v", err, restart, next.Optimization)
+		}
+		loaded, err := config.Load(a.Store)
+		if err != nil || loaded.Optimization.PerRegionLimit != int(value) || loaded.Optimization.TopN != 50 {
+			t.Fatal("patch lost region limit or unrelated options")
+		}
+	}
+	for _, value := range []float64{-1, 1001, 1.5} {
+		revision := a.Config().Revision
+		_, _, err := a.PatchConfig(map[string]any{"revision": float64(revision), "optimization": map[string]any{"perRegionLimit": value}})
+		if err == nil || a.Config().Revision != revision || a.Config().Optimization.PerRegionLimit != 10 {
+			t.Fatal("invalid patch accepted or changed configuration")
+		}
+	}
+}
+
 func TestPublicConfigRedactsSourcesAndPatchPreservesContent(t *testing.T) {
 	a, err := Open(t.TempDir(), "test")
 	if err != nil {

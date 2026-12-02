@@ -20,6 +20,7 @@
     "connectTimeoutMs": 2000,
     "probeTimeoutMs": 5000,
     "topN": 50,
+    "perRegionLimit": 10,
     "maxLossPercent": 0,
     "sortMetric": "tcpMeanMs",
     "verifyWsBeforePublish": true,

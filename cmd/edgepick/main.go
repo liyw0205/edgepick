@@ -219,7 +219,7 @@ func menu(dir string, noColor bool) error {
 		if !noColor {
 			title = "\033[36m" + title + "\033[0m"
 		}
-		fmt.Println("\n" + title + "\n1 启动服务   2 服务状态   3 停止服务\n4 查看配置   5 修改 HOST / UUID / WS / 端口\n6 重置管理 Token\n7 优选 IP    8 查看结果   9 生成订阅\n10 订阅链接  11 计划任务  12 更新程序\n0 退出菜单")
+		fmt.Println("\n" + title + "\n1 启动服务   2 服务状态   3 停止服务\n4 查看配置   5 修改 HOST / UUID / WS / 端口\n6 重置管理 Token\n7 优选 IP    8 查看结果   9 生成订阅\n10 订阅链接  11 计划任务  12 更新程序\n13 优选保留设置\n0 退出菜单")
 		fmt.Print("> ")
 		line, err := reader.ReadString('\n')
 		if err != nil {
@@ -263,6 +263,17 @@ func menu(dir string, noColor bool) error {
 				value = strings.TrimSpace(value)
 			}
 			actionErr = run([]string{"--data-dir", dir, "config", "set", full, value})
+		case "13":
+			fmt.Print("字段 (topN 总保留数 / perRegionLimit 每地区保留数): ")
+			key, _ := reader.ReadString('\n')
+			key = strings.TrimSpace(key)
+			if key != "topN" && key != "perRegionLimit" {
+				actionErr = errors.New("字段无效")
+				break
+			}
+			fmt.Print("新值 (每地区默认 10，0 不限制): ")
+			value, _ := reader.ReadString('\n')
+			actionErr = configCommand(dir, []string{"set", "optimization." + key, strings.TrimSpace(value)})
 		case "6":
 			actionErr = run([]string{"--data-dir", dir, "auth", "reset"})
 		case "7", "8", "9", "10":

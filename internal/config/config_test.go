@@ -11,6 +11,9 @@ import (
 
 func TestDefaultsAndSourceValidation(t *testing.T) {
 	c := Default()
+	if c.Optimization.PerRegionLimit != 10 {
+		t.Fatal("default region limit must be 10")
+	}
 	if c.Server.Port != 19199 || c.Profiles["official"].Family != "ipv4" || len(c.Profiles["official"].HTTPSPorts) != 2 || c.Profiles["official"].HTTPSPorts[0] != 443 || c.Profiles["official"].HTTPSPorts[1] != 8443 {
 		t.Fatal("default profile changed")
 	}
@@ -28,6 +31,52 @@ func TestDefaultsAndSourceValidation(t *testing.T) {
 	bad.Edgetunnel.WSPath = "/ws\nHost:evil"
 	if err := bad.Validate(); err == nil {
 		t.Fatal("header injection in WS path accepted")
+	}
+}
+
+func TestRegionLimitLoadDefaultsAndExplicitZero(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value any
+		want  int
+	}{{"legacy", nil, 10}, {"disabled", 0, 0}, {"five", 5, 5}} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := store.Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			data, _ := json.Marshal(Default())
+			var raw map[string]any
+			_ = json.Unmarshal(data, &raw)
+			options := raw["optimization"].(map[string]any)
+			if tc.value == nil {
+				delete(options, "perRegionLimit")
+			} else {
+				options["perRegionLimit"] = tc.value
+			}
+			if err = s.WriteJSON("config.json", raw); err != nil {
+				t.Fatal(err)
+			}
+			c, err := Load(s)
+			if err != nil || c.Optimization.PerRegionLimit != tc.want {
+				t.Fatalf("limit=%d err=%v", c.Optimization.PerRegionLimit, err)
+			}
+			if err = s.WriteJSON("config.json", c); err != nil {
+				t.Fatal(err)
+			}
+			reloaded, err := Load(s)
+			if err != nil || reloaded.Optimization.PerRegionLimit != tc.want {
+				t.Fatal("saved limit did not survive reload")
+			}
+		})
+	}
+	for _, limit := range []int{-1, 1001} {
+		c := Default()
+		c.Optimization.PerRegionLimit = limit
+		if c.Validate() == nil {
+			t.Fatalf("invalid region limit %d accepted", limit)
+		}
 	}
 }
 
