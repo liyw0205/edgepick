@@ -16,7 +16,8 @@ const error = ref('')
 const notice = ref('')
 const busy = ref(false)
 const showToken = ref(false)
-const auth = reactive({ bootstrapCode: '', token: '', tokenConfirm: '' })
+const auth = reactive({ token: '', tokenConfirm: '' })
+const newTokenAttrs = { minlength: 8, maxlength: 128, pattern: '[\\s\\S]{8,}', title: '至少 8 个字符，最多 128 字节' }
 const tokenChange = reactive({ oldToken: '', newToken: '', newTokenConfirm: '' })
 const status = ref<any>({})
 const config = ref<any>(null)
@@ -51,7 +52,7 @@ async function initialize() {
 }
 async function submitAuth() { await action(async()=>{
   const session=await api(state.value==='setup'?'auth/setup':'auth/login','POST',authPayload())
-  setCSRF(session.csrf);auth.token='';auth.tokenConfirm='';auth.bootstrapCode='';await refresh();state.value='ready'
+  setCSRF(session.csrf);auth.token='';auth.tokenConfirm='';await refresh();state.value='ready'
 }) }
 function authPayload() { return state.value==='setup'?{...auth}:{token:auth.token} }
 function generateToken() {auth.token=Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('');auth.tokenConfirm=auth.token;showToken.value=true}
@@ -76,9 +77,8 @@ onMounted(()=>{restorePage();window.addEventListener('popstate',restorePage);ini
         <div class="eyebrow"><KeyRound :size="16" /> {{state==='setup'?'首次设置':'管理控制台'}}</div>
         <h1 id="auth-title">{{state==='setup'?'设置管理 Token':'登录 EdgePick'}}</h1>
         <form @submit.prevent="submitAuth" class="form-stack">
-          <label v-if="state==='setup'">Bootstrap Code<input v-model="auth.bootstrapCode" required autocomplete="off" spellcheck="false" aria-label="Bootstrap Code" /></label>
-          <label>Token<span class="input-action"><input v-model="auth.token" :type="showToken?'text':'password'" required minlength="16" maxlength="128" :autocomplete="state==='setup'?'new-password':'current-password'" aria-label="Token" /><button class="icon-button" type="button" :title="showToken?'隐藏 Token':'显示 Token'" @click="showToken=!showToken"><EyeOff v-if="showToken" :size="18"/><Eye v-else :size="18"/></button></span></label>
-          <label v-if="state==='setup'">确认 Token<input v-model="auth.tokenConfirm" :type="showToken?'text':'password'" required minlength="16" maxlength="128" autocomplete="new-password" aria-label="确认 Token" /></label>
+          <label>Token<span class="input-action"><input v-model="auth.token" :type="showToken?'text':'password'" required v-bind="state==='setup' ? newTokenAttrs : {}" :placeholder="state==='setup' ? '至少 8 个字符' : undefined" :autocomplete="state==='setup'?'new-password':'current-password'" aria-label="Token" /><button class="icon-button" type="button" :title="showToken?'隐藏 Token':'显示 Token'" @click="showToken=!showToken"><EyeOff v-if="showToken" :size="18"/><Eye v-else :size="18"/></button></span></label>
+          <label v-if="state==='setup'">确认 Token<input v-model="auth.tokenConfirm" :type="showToken?'text':'password'" required v-bind="newTokenAttrs" autocomplete="new-password" aria-label="确认 Token" /></label>
           <button v-if="state==='setup'" type="button" class="quiet" @click="generateToken"><RefreshCw :size="16"/>生成随机 Token</button>
           <p v-if="error" role="alert" class="error">{{error}}</p><p v-if="notice" role="status" class="notice">{{notice}}</p>
           <button class="primary" type="submit" :disabled="busy">{{busy?'正在处理':state==='setup'?'保存并进入':'登录'}}<ArrowRight :size="18"/></button>
@@ -117,7 +117,7 @@ onMounted(()=>{restorePage();window.addEventListener('popstate',restorePage);ini
           <section class="section"><h2>服务监听</h2><div class="form-grid"><label>监听 IP<input v-model="config.server.bind"/></label><label>端口<input v-model.number="config.server.port" type="number" min="1" max="65535" required/></label><label class="wide">对外访问地址<input v-model="config.server.publicBaseUrl" type="url" placeholder="https://pick.example.com"/></label></div></section>
           <div class="form-actions"><button class="primary" type="submit" :disabled="busy"><Save :size="18"/>{{busy?'保存中':'保存配置'}}</button></div>
         </form>
-        <form v-if="page==='account'" @submit.prevent="changeToken"><section class="section"><h2>修改管理 Token</h2><div class="form-stack narrow"><label>当前 Token<input v-model="tokenChange.oldToken" type="password" required autocomplete="current-password"/></label><label>新 Token<input v-model="tokenChange.newToken" type="password" required minlength="16" maxlength="128" autocomplete="new-password"/></label><label>确认新 Token<input v-model="tokenChange.newTokenConfirm" type="password" required minlength="16" maxlength="128" autocomplete="new-password"/></label><button class="primary" :disabled="busy"><ShieldCheck :size="18"/>保存并重新登录</button></div></section></form>
+        <form v-if="page==='account'" @submit.prevent="changeToken"><section class="section"><h2>修改管理 Token</h2><div class="form-stack narrow"><label>当前 Token<input v-model="tokenChange.oldToken" type="password" required autocomplete="current-password"/></label><label>新 Token<input v-model="tokenChange.newToken" type="password" required v-bind="newTokenAttrs" placeholder="至少 8 个字符" autocomplete="new-password"/></label><label>确认新 Token<input v-model="tokenChange.newTokenConfirm" type="password" required v-bind="newTokenAttrs" autocomplete="new-password"/></label><button class="primary" :disabled="busy"><ShieldCheck :size="18"/>保存并重新登录</button></div></section></form>
       </main>
     </div>
   </div>

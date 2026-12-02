@@ -53,16 +53,22 @@ func TestAuthenticationAndConfigurationFlow(t *testing.T) {
 	if w := request("GET", "/api/config", nil, nil); w.Code != 401 {
 		t.Fatalf("anonymous config: %d", w.Code)
 	}
-	if w := request("GET", "/api/auth/state", nil, nil); strings.Contains(w.Body.String(), a.Bootstrap) || w.Code != 200 {
-		t.Fatal("state leaks bootstrap")
+	if w := request("GET", "/api/auth/state", nil, nil); w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"setupRequired":true}` {
+		t.Fatalf("unexpected setup state: %s", w.Body)
 	}
-	body := map[string]string{"bootstrapCode": a.Bootstrap, "token": "test-strong-admin-token", "tokenConfirm": "test-strong-admin-token"}
+	if w := request("POST", "/api/auth/setup", map[string]string{"token": "1234567", "tokenConfirm": "1234567"}, nil); w.Code != 400 {
+		t.Fatalf("short token: %d", w.Code)
+	}
+	body := map[string]string{"token": "fixture8", "tokenConfirm": "fixture8"}
 	if w := request("POST", "/api/auth/setup", body, map[string]string{"Origin": "https://evil.example"}); w.Code != 403 {
 		t.Fatal("cross origin setup accepted")
 	}
 	w := request("POST", "/api/auth/setup", body, nil)
 	if w.Code != 200 {
 		t.Fatalf("setup: %d %s", w.Code, w.Body)
+	}
+	if again := request("POST", "/api/auth/setup", body, nil); again.Code != 409 {
+		t.Fatalf("repeat setup: %d", again.Code)
 	}
 	var login struct {
 		CSRF string `json:"csrf"`

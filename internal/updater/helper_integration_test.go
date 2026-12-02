@@ -177,7 +177,7 @@ func TestHelperReplacementAndMigrationRollback(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, _, err = a.Auth.Setup(a.Bootstrap, "fixture-token-at-least-16", "fixture-token-at-least-16", "local"); err != nil {
+			if _, _, err = a.Auth.Setup("fixture-token-at-least-16", "fixture-token-at-least-16", "local"); err != nil {
 				t.Fatal(err)
 			}
 			snapshot := model.Snapshot{RunID: "fixture", ProfileID: "official", Results: []model.Result{{Candidate: model.Candidate{IP: mustIP(), Port: 443, Scheme: "https"}, TraceVerified: true, TCPMeanMs: 10}}}

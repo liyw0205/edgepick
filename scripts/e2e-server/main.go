@@ -91,7 +91,7 @@ func run() error {
 		return err
 	}
 	h := &http.Server{Handler: server.New(a, web.Assets()), ReadHeaderTimeout: 5 * time.Second}
-	_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"url": "http://" + listener.Addr().String(), "bootstrapCode": a.Bootstrap})
+	_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"url": "http://" + listener.Addr().String()})
 	done := make(chan error, 1)
 	go func() { done <- h.Serve(listener) }()
 	sig := make(chan os.Signal, 1)

@@ -34,7 +34,6 @@ type App struct {
 	config          config.Config
 	ControlKey      string
 	InstanceID      string
-	Bootstrap       string
 	Version         string
 	StartedAt       time.Time
 	ListeningServer config.Server
@@ -77,7 +76,7 @@ func open(dir, version string, runScheduler bool, target ...string) (*App, error
 	if len(key) != 64 {
 		return nil, errors.New("invalid local control key")
 	}
-	authManager, bootstrap, err := auth.Open(s)
+	authManager, err := auth.Open(s)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +84,7 @@ func open(dir, version string, runScheduler bool, target ...string) (*App, error
 	if err != nil {
 		return nil, err
 	}
-	a := &App{Store: s, Auth: authManager, Jobs: jobManager, config: c, ControlKey: key, InstanceID: store.Secret(), Bootstrap: bootstrap, Version: version, StartedAt: time.Now(), Shutdown: make(chan struct{})}
+	a := &App{Store: s, Auth: authManager, Jobs: jobManager, config: c, ControlKey: key, InstanceID: store.Secret(), Version: version, StartedAt: time.Now(), Shutdown: make(chan struct{})}
 	a.ListeningServer = c.Server
 	targetName := ""
 	if len(target) > 0 {
@@ -157,23 +156,6 @@ func (a *App) StartUpdate(tag string, revision int64) (updater.State, error) {
 func (a *App) RequestShutdown() { a.shutdownOnce.Do(func() { close(a.Shutdown) }) }
 func (a *App) CheckControl(key string) bool {
 	return subtle.ConstantTimeCompare([]byte(key), []byte(a.ControlKey)) == 1
-}
-func (a *App) ResetAuth() (string, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	code, err := a.Auth.Reset()
-	if err == nil {
-		a.Bootstrap = code
-	}
-	return code, err
-}
-func (a *App) BootstrapCode() string {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	if !a.Auth.NeedsSetup() {
-		return ""
-	}
-	return a.Bootstrap
 }
 func (a *App) PublicConfig() map[string]any {
 	c := a.Config()

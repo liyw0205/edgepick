@@ -7,7 +7,7 @@ test('real backend: setup, both optimizations, subscriptions and schedules', asy
   test.setTimeout(120_000)
   let child: ChildProcess | undefined
   try {
-    const fixture = await new Promise<{url:string;bootstrapCode:string}>((resolve, reject) => {
+    const fixture = await new Promise<{url:string}>((resolve, reject) => {
       child = spawn(fileURLToPath(new URL('../../build/e2e-server', import.meta.url)), [], { cwd: fileURLToPath(new URL('../..', import.meta.url)) })
       let errors = ''
       child.stderr!.on('data', data => { errors += data.toString() })
@@ -17,9 +17,8 @@ test('real backend: setup, both optimizations, subscriptions and schedules', asy
       lines.once('line', line => { clearTimeout(timer); resolve(JSON.parse(line)) })
     })
     await page.goto(fixture.url)
-    await page.getByLabel('Bootstrap Code').fill(fixture.bootstrapCode)
-    await page.getByLabel('Token', {exact:true}).fill('real-backend-fixture-token')
-    await page.getByLabel('确认 Token').fill('real-backend-fixture-token')
+    await page.getByLabel('Token', {exact:true}).fill('fixture8')
+    await page.getByLabel('确认 Token').fill('fixture8')
     await page.getByRole('button', {name:'保存并进入'}).click()
     const navigate = async (name:string) => {
       if (await page.getByRole('button', {name:'打开导航'}).isVisible()) await page.getByRole('button', {name:'打开导航'}).click()
@@ -71,6 +70,15 @@ test('real backend: setup, both optimizations, subscriptions and schedules', asy
     await page.getByRole('button',{name:'检查更新'}).click()
     await expect(page.getByText('此版本没有当前平台的完整发行包')).toBeVisible()
     await expect(page.getByRole('alert')).toHaveCount(0)
+    await navigate('管理认证')
+    await page.getByLabel('当前 Token').fill('fixture8')
+    await page.getByLabel('新 Token', {exact:true}).fill('rotated8')
+    await page.getByLabel('确认新 Token').fill('rotated8')
+    await page.getByRole('button', {name:'保存并重新登录'}).click()
+    await expect(page.getByRole('heading', {name:'登录 EdgePick'})).toBeVisible()
+    await page.getByLabel('Token', {exact:true}).fill('rotated8')
+    await page.getByRole('button', {name:'登录',exact:true}).click()
+    await expect(page.locator('.page-heading h1')).toHaveText('管理认证')
   } finally {
     if (child?.pid && child.exitCode===null) {
       child.kill('SIGINT')

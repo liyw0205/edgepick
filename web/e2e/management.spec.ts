@@ -34,9 +34,12 @@ test.beforeEach(async ({ page }) => {
 
 test('first-run token setup opens management controls', async ({ page }) => {
   await page.goto('/')
-  await page.getByLabel('Bootstrap Code').fill('bootstrap-fixture')
-  await page.getByLabel('Token', { exact: true }).fill('this-is-a-long-fixture-token')
-  await page.getByLabel('确认 Token').fill('this-is-a-long-fixture-token')
+  await expect(page.getByLabel('Bootstrap Code')).toHaveCount(0)
+  const token = page.getByLabel('Token', { exact: true })
+  await token.fill('1234567')
+  expect(await token.evaluate((input: HTMLInputElement) => input.checkValidity())).toBe(false)
+  await token.fill('fixture8')
+  await page.getByLabel('确认 Token').fill('fixture8')
   await page.getByRole('button', { name: '保存并进入' }).click()
   await expect(page.getByRole('heading', { name: '概览' })).toBeVisible()
   await expect(page.getByRole('button', { name: '订阅管理' })).toBeVisible()
@@ -49,7 +52,6 @@ for (const width of [320, 390, 768, 900, 1024, 1440]) {
     await page.setViewportSize({ width, height: width===900?420:900 })
     await page.goto('/')
     await expect(page.getByRole('heading', { name: '设置管理 Token' })).toBeVisible()
-    await page.getByLabel('Bootstrap Code').fill('bootstrap-fixture')
     await page.getByLabel('Token', { exact: true }).fill('this-is-a-long-fixture-token')
     await page.getByLabel('确认 Token').fill('this-is-a-long-fixture-token')
     await page.getByRole('button', { name: '保存并进入' }).click()

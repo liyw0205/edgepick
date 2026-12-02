@@ -159,6 +159,9 @@ func (s *Server) authResponse(w http.ResponseWriter, r *http.Request, key string
 		if errors.Is(err, auth.ErrConfigured) {
 			status = 409
 		}
+		if errors.Is(err, auth.ErrInvalidToken) {
+			status = http.StatusBadRequest
+		}
 		fail(w, status, "authentication", err.Error())
 		return
 	}
@@ -167,14 +170,13 @@ func (s *Server) authResponse(w http.ResponseWriter, r *http.Request, key string
 }
 func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		BootstrapCode string `json:"bootstrapCode"`
-		Token         string `json:"token"`
-		TokenConfirm  string `json:"tokenConfirm"`
+		Token        string `json:"token"`
+		TokenConfirm string `json:"tokenConfirm"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
-	key, session, err := s.App.Auth.Setup(body.BootstrapCode, body.Token, body.TokenConfirm, peer(r))
+	key, session, err := s.App.Auth.Setup(body.Token, body.TokenConfirm, peer(r))
 	s.authResponse(w, r, key, session, err)
 }
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
@@ -258,14 +260,11 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		respond(w, 200, map[string]bool{"ok": true})
 		s.App.RequestShutdown()
 	case r.URL.Path == "/api/control/reset" && r.Method == "POST" && s.local(r):
-		code, err := s.App.ResetAuth()
-		if err != nil {
+		if err := s.App.Auth.Reset(); err != nil {
 			fail(w, 500, "storage", "cannot persist reset")
 			return
 		}
-		respond(w, 200, map[string]string{"bootstrapCode": code})
-	case r.URL.Path == "/api/control/bootstrap" && r.Method == "GET" && s.local(r):
-		respond(w, 200, map[string]string{"bootstrapCode": s.App.BootstrapCode()})
+		respond(w, 200, map[string]bool{"ok": true})
 	default:
 		fail(w, 404, "not_found", "API endpoint not found")
 	}

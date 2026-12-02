@@ -148,22 +148,7 @@ func run(archive string) (result error) {
 	if _, status, e := request("GET", "/readyz", nil, ""); e != nil || status != 200 {
 		return fmt.Errorf("not ready: %v %d", e, status)
 	}
-	key, _ := os.ReadFile(filepath.Join(dataDir, "control.key"))
-	req, _ := http.NewRequest("GET", base+"/api/control/bootstrap", nil)
-	req.Header.Set("X-EdgePick-Control", string(key))
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	var bootstrap struct {
-		Code string `json:"bootstrapCode"`
-	}
-	err = json.NewDecoder(resp.Body).Decode(&bootstrap)
-	resp.Body.Close()
-	if err != nil || bootstrap.Code == "" {
-		return errors.New("bootstrap unavailable")
-	}
-	body, status, err := request("POST", "/api/auth/setup", map[string]string{"bootstrapCode": bootstrap.Code, "token": "native-smoke-fixture-token", "tokenConfirm": "native-smoke-fixture-token"}, "")
+	body, status, err := request("POST", "/api/auth/setup", map[string]string{"token": "fixture8", "tokenConfirm": "fixture8"}, "")
 	if err != nil || status != 200 {
 		return fmt.Errorf("setup: %d %s %v", status, body, err)
 	}

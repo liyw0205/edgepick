@@ -2,7 +2,7 @@
 
 Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
-当前为 **v0.1.0-rc.1 候选版本**。版本资产和校验文件由通过检查的 tag 工作流生成，见 [Releases](https://github.com/liyw0205/edgepick/releases)。预发布需明确指定版本。
+当前为 **v0.1.0-rc.2 候选版本**。版本资产和校验文件由通过检查的 tag 工作流生成，见 [Releases](https://github.com/liyw0205/edgepick/releases)。预发布需明确指定版本。
 
 - Go 单文件程序，内嵌响应式 Web 管理界面，同时提供彩色终端菜单。
 - 默认端口 **19199**，可配置；运行数据保存在工作目录的 `.cfip/`。
@@ -18,7 +18,7 @@ Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.sh -o edgepick-install.sh
-sh edgepick-install.sh --version v0.1.0-rc.1 --start
+sh edgepick-install.sh --version v0.1.0-rc.2 --start
 ./bin/edgepick
 ```
 
@@ -26,13 +26,13 @@ Windows PowerShell：
 
 ```powershell
 Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.ps1 -OutFile edgepick-install.ps1
-./edgepick-install.ps1 -Version v0.1.0-rc.1 -Start
+./edgepick-install.ps1 -Version v0.1.0-rc.2 -Start
 ./bin/edgepick.exe
 ```
 
 也可下载对应 ZIP，解压后运行 `bin/edgepick` 或 `bin/edgepick.exe`。Android arm64 使用 `android-arm64-termux` 包，不能用 Linux arm64 包；在 Termux 私有目录或 root 可执行目录运行，不能放在通常禁止执行的共享存储。
 
-打开 `http://设备IP:19199`。首次启动显示 Bootstrap Code，在页面设置管理 Token，然后填写自己的 edgetunnel HOST、UUID 和 WS 路径。后台启动后重新执行 `edgepick start` 可查看初始化码。端口占用会明确失败，不随机改端口。
+打开 `http://设备IP:19199`，输入并确认管理 Token（至少 8 个字符，最多 128 字节），然后填写自己的 edgetunnel HOST、UUID 和 WS 路径。首次启动或本机执行 `edgepick auth reset` 后，第一个成功提交 Token 的人会获得管理权限，请在可信网络中完成设置后再开放端口。端口占用会明确失败，不随机改端口。
 
 修改端口可运行 `./bin/edgepick config set server.port 19200`，服务未启动或原端口被占用时也可修改；已运行的服务需要 `./bin/edgepick restart` 才应用监听地址变更。终端菜单也提供配置入口。
 
@@ -46,7 +46,7 @@ Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scrip
 ./bin/edgepick subscriptions generate official
 ./bin/edgepick subscriptions urls official --base-url http://设备IP:19199
 ./bin/edgepick update check
-./bin/edgepick update install --version v0.1.0-rc.1
+./bin/edgepick update install --version v0.1.0-rc.2
 ./bin/edgepick stop
 ```
 
@@ -64,7 +64,7 @@ npm --prefix web run build
 go run ./cmd/edgepick serve
 ```
 
-默认在 `0.0.0.0:19199` 提供管理页面，数据写入当前目录 `.cfip/`。首次启动的 Bootstrap Code 会打印在终端；后台运行时可用 `edgepick start` 查看初始化码。当前测速和订阅发布需要有效的网络来源及用户自己的 HOST、UUID；项目不提供可用节点或凭据。
+默认在 `0.0.0.0:19199` 提供管理页面，数据写入当前目录 `.cfip/`。运行 `edgepick start` 可查看本机管理地址。当前测速和订阅发布需要有效的网络来源及用户自己的 HOST、UUID；项目不提供可用节点或凭据。
 
 可用终端命令：`serve`、`start`、`stop`、`restart`、`status`、`optimize`、`results`、`subscriptions`、`schedule`、`update`、`config` 和 `auth reset`。具体参数见 `edgepick help`。
 

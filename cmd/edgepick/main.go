@@ -95,10 +95,10 @@ func run(args []string) error {
 	case "serve":
 		return serve(dir)
 	case "start":
-		_, err := service.Start(dir)
+		c, err := service.Start(dir)
 		if err == nil {
 			fmt.Println("服务已启动。数据目录:", dir)
-			printBootstrapLog(dir)
+			fmt.Printf("管理地址: http://%s/\n", c.Instance.Address)
 		}
 		return err
 	case "stop":
@@ -135,9 +135,9 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		b, err := c.Request("POST", "/api/control/reset", nil)
+		_, err = c.Request("POST", "/api/control/reset", nil)
 		if err == nil {
-			pretty(b)
+			fmt.Printf("管理 Token 已重置，请打开 http://%s/ 设置新 Token。\n", c.Instance.Address)
 		}
 		return err
 	default:
@@ -193,9 +193,6 @@ func serve(dir string) error {
 		}
 		closed = true
 	}()
-	if a.Bootstrap != "" {
-		fmt.Println("首次设置 Bootstrap Code:", a.Bootstrap)
-	}
 	fmt.Printf("EdgePick %s  http://%s/  数据目录: %s\n", version, inst.Address, dir)
 	httpServer := &http.Server{Handler: server.New(a, web.Assets()), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
 	done := make(chan error, 1)
@@ -214,23 +211,6 @@ func serve(dir string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return httpServer.Shutdown(ctx)
-}
-func printBootstrapLog(dir string) {
-	c, err := service.Connect(dir)
-	if err != nil {
-		return
-	}
-	data, err := c.Request("GET", "/api/control/bootstrap", nil)
-	if err != nil {
-		return
-	}
-	var state struct {
-		Code string `json:"bootstrapCode"`
-	}
-	if json.Unmarshal(data, &state) == nil && state.Code != "" {
-		fmt.Println("首次设置 Bootstrap Code:", state.Code)
-	}
-	fmt.Printf("管理地址: http://%s/\n", c.Instance.Address)
 }
 func menu(dir string, noColor bool) error {
 	reader := bufio.NewReader(os.Stdin)
