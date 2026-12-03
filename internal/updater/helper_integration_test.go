@@ -165,11 +165,18 @@ func TestHelperReplacementAndMigrationRollback(t *testing.T) {
 			port := listener.Addr().(*net.TCPAddr).Port
 			_ = listener.Close()
 			c := config.Default()
+			c.SchemaVersion = 1
+			c.Optimization.TopN = 50
+			c.Optimization.SortMetric = "tcpMeanMs"
 			c.Server.Bind = "127.0.0.1"
 			c.Server.Port = port
 			c.Edgetunnel.Host = "worker.example.net"
 			c.Edgetunnel.UUID = "12345678-1234-4234-8234-123456789abc"
-			if err = s.WriteJSON("config.json", c); err != nil {
+			legacyData, _ := json.Marshal(c)
+			var legacyConfig map[string]any
+			_ = json.Unmarshal(legacyData, &legacyConfig)
+			delete(legacyConfig["optimization"].(map[string]any), "perRegionLimit")
+			if err = s.WriteJSON("config.json", legacyConfig); err != nil {
 				t.Fatal(err)
 			}
 			_ = s.Close()
@@ -258,8 +265,16 @@ func TestHelperReplacementAndMigrationRollback(t *testing.T) {
 			if response.StatusCode != 200 || len(bytes.TrimSpace(data)) == 0 {
 				t.Fatalf("subscription lost: %d", response.StatusCode)
 			}
-			if hash(t, filepath.Join(dir, "config.json")) != identity["config.json"] {
-				t.Fatal("configuration changed")
+			if fail {
+				if hash(t, filepath.Join(dir, "config.json")) != identity["config.json"] {
+					t.Fatal("configuration was not restored after failed startup")
+				}
+			} else {
+				data, readErr := os.ReadFile(filepath.Join(dir, "config.json"))
+				var migrated config.Config
+				if readErr != nil || json.Unmarshal(data, &migrated) != nil || migrated.SchemaVersion != 2 || migrated.Optimization.TopN != 100 || migrated.Optimization.SortMetric != "proxyMeanMs" || migrated.Optimization.PerRegionLimit != 10 {
+					t.Fatalf("legacy configuration was not migrated: %+v err=%v", migrated.Optimization, readErr)
+				}
 			}
 			if hash(t, filepath.Join(dir, "state/subscriptions.json")) != identity["state/subscriptions.json"] {
 				t.Fatal("subscription keys changed")

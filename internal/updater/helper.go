@@ -140,11 +140,11 @@ func RunHelper(dir, id string) (result error) {
 		health := &http.Client{Timeout: 3 * time.Second, Transport: transport}
 		resp, e := health.Get("http://" + client.Instance.Address + "/readyz")
 		if e != nil {
-			startErr = errors.New("updated service is not ready")
+			startErr = fmt.Errorf("updated service readiness request failed: %w", e)
 		} else {
 			resp.Body.Close()
 			if resp.StatusCode != http.StatusOK {
-				startErr = errors.New("updated service readiness failed")
+				startErr = fmt.Errorf("updated service readiness failed with HTTP %d", resp.StatusCode)
 			}
 		}
 		transport.CloseIdleConnections()
@@ -164,7 +164,7 @@ func RunHelper(dir, id string) (result error) {
 	}
 	if startErr == nil {
 		after, e := identity(absolute)
-		if e != nil || !reflect.DeepEqual(after, p.Identity) {
+		if e != nil || !persistentIdentityMatches(p.Identity, after, backupState, absolute) {
 			startErr = errors.New("updated service changed persistent configuration")
 		}
 	}
@@ -205,7 +205,7 @@ func RunHelper(dir, id string) (result error) {
 		return err
 	}
 	_ = os.Remove(failed)
-	_ = finish("rolled_back", errors.New("new service failed health checks; previous executable restored"))
+	_ = finish("rolled_back", fmt.Errorf("new service failed health checks: %v; previous executable restored", startErr))
 	s.Close()
 	if _, err = service.StartExecutable(absolute, p.Executable); err != nil {
 		return fmt.Errorf("rollback restored executable but service restart failed: %w", err)
