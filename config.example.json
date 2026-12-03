@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "revision": 1,
   "update": {
     "channel": "auto"
@@ -19,10 +19,10 @@
     "samples": 3,
     "connectTimeoutMs": 2000,
     "probeTimeoutMs": 5000,
-    "topN": 50,
+    "topN": 100,
     "perRegionLimit": 10,
     "maxLossPercent": 0,
-    "sortMetric": "tcpMeanMs",
+    "sortMetric": "proxyMeanMs",
     "verifyWsBeforePublish": true,
     "candidateLimitPerFamily": 8192
   },

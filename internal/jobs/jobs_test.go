@@ -89,6 +89,22 @@ func TestTaskSnapshotsConflictsAndFailurePreservation(t *testing.T) {
 	}
 }
 
+func TestBuiltInProxyProbeRequiresConfiguredCredentials(t *testing.T) {
+	s, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	m, err := Open(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if _, err = m.Start(config.Default(), "official"); err == nil || !strings.Contains(err.Error(), "HOST and UUID") {
+		t.Fatalf("missing credentials were not rejected: %v", err)
+	}
+}
+
 func TestRegionQuotaAppliedToPublishedSnapshotsAndExport(t *testing.T) {
 	for _, profile := range []string{"official", "relay"} {
 		for _, quota := range []int{0, 5, 10} {
@@ -106,6 +122,7 @@ func TestRegionQuotaAppliedToPublishedSnapshotsAndExport(t *testing.T) {
 				m.Families = func() (bool, bool) { return true, true }
 				c := config.Default()
 				c.Optimization.ActiveProfile = profile
+				c.Optimization.TopN = 50
 				c.Optimization.PerRegionLimit = quota
 				var content strings.Builder
 				for i := 1; i <= 60; i++ {

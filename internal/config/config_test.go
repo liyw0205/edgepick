@@ -11,8 +11,8 @@ import (
 
 func TestDefaultsAndSourceValidation(t *testing.T) {
 	c := Default()
-	if c.Optimization.PerRegionLimit != 10 {
-		t.Fatal("default region limit must be 10")
+	if c.Optimization.PerRegionLimit != 10 || c.Optimization.TopN != 100 || c.Optimization.SortMetric != "proxyMeanMs" {
+		t.Fatal("unexpected default optimization settings")
 	}
 	if c.Server.Port != 19199 || c.Profiles["official"].Family != "ipv4" || len(c.Profiles["official"].HTTPSPorts) != 2 || c.Profiles["official"].HTTPSPorts[0] != 443 || c.Profiles["official"].HTTPSPorts[1] != 8443 {
 		t.Fatal("default profile changed")
@@ -31,6 +31,39 @@ func TestDefaultsAndSourceValidation(t *testing.T) {
 	bad.Edgetunnel.WSPath = "/ws\nHost:evil"
 	if err := bad.Validate(); err == nil {
 		t.Fatal("header injection in WS path accepted")
+	}
+}
+
+func TestSchemaOneMigratesOnlyLegacyDefaults(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		topN       int
+		metric     string
+		wantTopN   int
+		wantMetric string
+	}{{"legacy defaults", 50, "tcpMeanMs", 100, "proxyMeanMs"}, {"custom topN", 25, "tcpMeanMs", 25, "proxyMeanMs"}, {"custom metric", 50, "ttfbMeanMs", 100, "ttfbMeanMs"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := store.Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			c := Default()
+			c.SchemaVersion = 1
+			c.Optimization.TopN = tc.topN
+			c.Optimization.SortMetric = tc.metric
+			if err = s.WriteJSON("config.json", c); err != nil {
+				t.Fatal(err)
+			}
+			loaded, err := Load(s)
+			if err != nil || loaded.SchemaVersion != 2 || loaded.Optimization.TopN != tc.wantTopN || loaded.Optimization.SortMetric != tc.wantMetric {
+				t.Fatalf("migration: %+v err=%v", loaded.Optimization, err)
+			}
+			var saved Config
+			if err = s.ReadJSON("config.json", &saved); err != nil || saved.SchemaVersion != 2 {
+				t.Fatalf("migrated config not persisted: schema=%d err=%v", saved.SchemaVersion, err)
+			}
+		})
 	}
 }
 

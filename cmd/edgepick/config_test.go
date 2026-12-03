@@ -87,7 +87,7 @@ func TestRegionLimitCLIAndMenu(t *testing.T) {
 	}
 	defer s.Close()
 	saved, err := config.Load(s)
-	if err != nil || saved.Optimization.PerRegionLimit != 0 || saved.Optimization.TopN != 50 {
+	if err != nil || saved.Optimization.PerRegionLimit != 0 || saved.Optimization.TopN != 100 {
 		t.Fatal("terminal menu did not preserve the region limit")
 	}
 }

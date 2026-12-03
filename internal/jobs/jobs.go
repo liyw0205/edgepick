@@ -141,6 +141,9 @@ func (m *Manager) StartKey(c config.Config, profile string, publish bool, key st
 	if _, ok := c.Profiles[profile]; !ok {
 		return Job{}, errors.New("unknown profile")
 	}
+	if m.Probe == nil && (c.Edgetunnel.Host == "" || c.Edgetunnel.UUID == "") {
+		return Job{}, errors.New("configure HOST and UUID before running the gstatic proxy latency test")
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	j := Job{ID: time.Now().UTC().Format("20060102T150405") + "-" + store.Secret()[:12], ProfileID: profile, State: "running", Stage: "fetch", ConfigRevision: c.Revision, StartedAt: time.Now().UTC(), Warnings: []string{}}
 	j.PublishSubscriptions = publish
@@ -210,6 +213,14 @@ func (m *Manager) finish(id string, err error, count int) {
 func (m *Manager) run(ctx context.Context, c config.Config, j Job) {
 	p := c.Profiles[j.ProfileID]
 	options := c.Optimization
+	probeFunc := m.Probe
+	if probeFunc == nil {
+		if c.Edgetunnel.Host == "" || c.Edgetunnel.UUID == "" {
+			m.finish(j.ID, errors.New("configure HOST and UUID before running the gstatic proxy latency test"), 0)
+			return
+		}
+		probeFunc = (probe.Prober{Edgetunnel: c.Edgetunnel}).Probe
+	}
 	seed := time.Now().UnixNano()
 	var warnings []string
 	ipv4, ipv6 := true, true
@@ -291,7 +302,7 @@ func (m *Manager) run(ctx context.Context, c config.Config, j Job) {
 		return
 	}
 	m.edit(j.ID, func(job *Job) { job.Stage = "probe"; job.Warnings = warnings; job.Progress.Total = len(candidates) })
-	results, err := optimizer.Run(ctx, candidates, options, m.Probe, func(p optimizer.Progress) { m.edit(j.ID, func(job *Job) { job.Progress = p }) })
+	results, err := optimizer.Run(ctx, candidates, options, probeFunc, func(p optimizer.Progress) { m.edit(j.ID, func(job *Job) { job.Progress = p }) })
 	if err != nil {
 		m.finish(j.ID, err, 0)
 		return
@@ -399,7 +410,7 @@ func (m *Manager) History(profile string) []string {
 func Export(results []model.Result) []byte {
 	var text strings.Builder
 	for _, r := range results {
-		fmt.Fprintf(&text, "%s#CF-%s-%.2fms\n", r.Address(), r.Colo, r.TCPMeanMs)
+		fmt.Fprintf(&text, "%s#CF-%s-%.2fms\n", r.Address(), r.Colo, r.LatencyMeanMs())
 	}
 	return []byte(text.String())
 }

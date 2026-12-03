@@ -112,3 +112,15 @@ func TestRegionQuotaDedupAliasesUnknownAndMetrics(t *testing.T) {
 		t.Fatalf("duplicate counted against region quota: %+v", got)
 	}
 }
+
+func TestProxyMetricPrefersEndToEndRTTAndSupportsLegacyResults(t *testing.T) {
+	fastTCP := model.Result{Candidate: model.Candidate{IP: netip.MustParseAddr("192.0.2.1"), Port: 443, Scheme: "https"}, TCPMeanMs: 1, ProxyMeanMs: 120}
+	fastProxy := model.Result{Candidate: model.Candidate{IP: netip.MustParseAddr("192.0.2.2"), Port: 443, Scheme: "https"}, TCPMeanMs: 40, ProxyMeanMs: 30}
+	legacy := model.Result{Candidate: model.Candidate{IP: netip.MustParseAddr("192.0.2.3"), Port: 443, Scheme: "https"}, TCPMeanMs: 50}
+	if got := Rank([]model.Result{fastTCP, fastProxy}, "proxyMeanMs", 0, 0); got[0].IP.String() != "192.0.2.2" {
+		t.Fatalf("proxy RTT did not drive ranking: %+v", got)
+	}
+	if Metric(legacy, "proxyMeanMs") != legacy.TCPMeanMs {
+		t.Fatal("legacy results without proxy RTT did not fall back to TCP")
+	}
+}

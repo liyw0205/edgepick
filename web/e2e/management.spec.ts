@@ -1,10 +1,10 @@
 import { expect, test } from '@playwright/test'
 
 const config = {
-  schemaVersion: 1, revision: 1,
+  schemaVersion: 2, revision: 1,
   server: { bind: '0.0.0.0', port: 19199, publicBaseUrl: '' },
   edgetunnel: { host: 'long-hostname-for-responsive-layout.example.com', wsPath: '/very-long-path?ed=2560&key='+ 'x'.repeat(120), serverName: '' }, uuidConfigured: false,
-  optimization: { activeProfile: 'official', workers: 64, samples: 3, connectTimeoutMs: 2000, probeTimeoutMs: 5000, topN: 50, perRegionLimit: 10, maxLossPercent: 0, sortMetric: 'tcpMeanMs', verifyWsBeforePublish: true, candidateLimitPerFamily: 8192 },
+  optimization: { activeProfile: 'official', workers: 64, samples: 3, connectTimeoutMs: 2000, probeTimeoutMs: 5000, topN: 100, perRegionLimit: 10, maxLossPercent: 0, sortMetric: 'proxyMeanMs', verifyWsBeforePublish: true, candidateLimitPerFamily: 8192 },
   profiles: { official: { family: 'ipv4', httpPorts: [], httpsPorts: [443, 8443], sourceIds: ['official-v4', 'official-v6'], respectDeclaredPorts: true }, relay: { family: 'ipv4', httpPorts: [], httpsPorts: [443, 8443], sourceIds: ['builtin-relay'], respectDeclaredPorts: true } },
   sources: [],
   update: {channel:'auto'},
@@ -21,7 +21,7 @@ test.beforeEach(async ({ page }) => {
     if (path === 'config') return request.method() === 'PATCH' ? json({ config, restartRequired: false }) : json(config)
     if (path === 'jobs') return json({ items: [] })
     if (path === 'overview') return json({ resultCount:0 })
-    if (path.startsWith('results')) return json({ items: [{ip:'2001:db8:1234:5678:abcd:ef12:3456:789a',port:8443,scheme:'https',tcpMeanMs:20,lossPercent:0,colo:'HKG',region:'中国香港',source:'official',wsVerified:true}], history: [], total: 1 })
+    if (path.startsWith('results')) return json({ items: [{ip:'2001:db8:1234:5678:abcd:ef12:3456:789a',port:8443,scheme:'https',proxyMeanMs:32.5,tcpMeanMs:20,lossPercent:0,colo:'HKG',region:'中国香港',source:'official',wsVerified:true}], history: [], total: 1 })
     if (path === 'subscriptions') return json({ items: [{ id: 'official', name: 'EdgePick official', profileIds: ['official'], family: 'dual', scheme: 'all', nodeLimit: 50, revision: 1, nodeCount: 0, currentRevision: '' }] })
     if (path === 'clients') return json({ items: [] })
     if (path === 'sources') return json({ items: [] })

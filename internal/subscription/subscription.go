@@ -303,8 +303,8 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (Sub
 		}
 	}
 	sort.SliceStable(results, func(i, j int) bool {
-		if results[i].TCPMeanMs != results[j].TCPMeanMs {
-			return results[i].TCPMeanMs < results[j].TCPMeanMs
+		if results[i].LatencyMeanMs() != results[j].LatencyMeanMs() {
+			return results[i].LatencyMeanMs() < results[j].LatencyMeanMs()
 		}
 		return results[i].Key() < results[j].Key()
 	})
@@ -369,7 +369,7 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (Sub
 			name = fmt.Sprintf("%s#%d", baseName, suffix)
 		}
 		names[name] = true
-		nodes = append(nodes, Node{Name: name, Address: ip, Port: r.Port, UUID: c.Edgetunnel.UUID, TLS: r.Scheme == "https", ServerName: sni, Host: c.Edgetunnel.Host, Path: c.Edgetunnel.WSPath, Source: r.Source, Region: r.Region, Latency: r.TCPMeanMs})
+		nodes = append(nodes, Node{Name: name, Address: ip, Port: r.Port, UUID: c.Edgetunnel.UUID, TLS: r.Scheme == "https", ServerName: sni, Host: c.Edgetunnel.Host, Path: c.Edgetunnel.WSPath, Source: r.Source, Region: r.Region, Latency: r.LatencyMeanMs()})
 		selected = append(selected, r)
 		if len(nodes) >= s.NodeLimit {
 			break
@@ -421,7 +421,7 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (Sub
 	if s.ID == c.Optimization.ActiveProfile {
 		var b strings.Builder
 		for _, r := range selected {
-			fmt.Fprintf(&b, "%s#CF-%s-%.2fms\n", r.Address(), r.Colo, r.TCPMeanMs)
+			fmt.Fprintf(&b, "%s#CF-%s-%.2fms\n", r.Address(), r.Colo, r.LatencyMeanMs())
 		}
 		_ = m.store.Write("ip_test.txt", []byte(b.String()))
 	}

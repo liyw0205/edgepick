@@ -68,10 +68,10 @@ type Config struct {
 
 func Default() Config {
 	return Config{
-		SchemaVersion: 1, Revision: 1, Server: Server{Bind: "0.0.0.0", Port: 19199},
+		SchemaVersion: 2, Revision: 1, Server: Server{Bind: "0.0.0.0", Port: 19199},
 		Edgetunnel:   Edgetunnel{WSPath: "/"},
 		Update:       updater.ChannelSettings{Channel: "auto"},
-		Optimization: Optimization{ActiveProfile: "official", Workers: 64, Samples: 3, ConnectTimeoutMs: 2000, ProbeTimeoutMs: 5000, TopN: 50, PerRegionLimit: 10, SortMetric: "tcpMeanMs", VerifyWSBeforePublish: true, CandidateLimitPerFamily: 8192},
+		Optimization: Optimization{ActiveProfile: "official", Workers: 64, Samples: 3, ConnectTimeoutMs: 2000, ProbeTimeoutMs: 5000, TopN: 100, PerRegionLimit: 10, SortMetric: "proxyMeanMs", VerifyWSBeforePublish: true, CandidateLimitPerFamily: 8192},
 		Profiles: map[string]Profile{
 			"official": {Family: "ipv4", HTTPPorts: []int{}, HTTPSPorts: []int{443, 8443}, SourceIDs: []string{"official-v4", "official-v6"}, RespectDeclaredPorts: true},
 			"relay":    {Family: "ipv4", HTTPPorts: []int{}, HTTPSPorts: []int{443, 8443}, SourceIDs: []string{"builtin-relay"}, RespectDeclaredPorts: true},
@@ -93,6 +93,22 @@ func Load(s *store.Store) (Config, error) {
 	if err != nil {
 		return c, err
 	}
+	if c.SchemaVersion == 1 {
+		if c.Optimization.TopN == 50 {
+			c.Optimization.TopN = 100
+		}
+		if c.Optimization.SortMetric == "tcpMeanMs" {
+			c.Optimization.SortMetric = "proxyMeanMs"
+		}
+		c.SchemaVersion = 2
+		if err = c.Validate(); err != nil {
+			return c, err
+		}
+		if err = s.WriteJSON("config.json", c); err != nil {
+			return c, err
+		}
+		return c, nil
+	}
 	return c, c.Validate()
 }
 
@@ -109,7 +125,7 @@ func (c Config) Validate() error {
 	if err := c.Update.Validate(); err != nil {
 		return err
 	}
-	if c.SchemaVersion != 1 {
+	if c.SchemaVersion != 2 {
 		return errors.New("unsupported configuration schema")
 	}
 	if c.Revision < 1 {
@@ -134,7 +150,7 @@ func (c Config) Validate() error {
 	if o.ConnectTimeoutMs < 100 || o.ConnectTimeoutMs > 60000 || o.ProbeTimeoutMs < o.ConnectTimeoutMs || o.ProbeTimeoutMs > 120000 || o.MaxLossPercent < 0 || o.MaxLossPercent > 99 {
 		return errors.New("invalid timeout or loss threshold")
 	}
-	if o.SortMetric != "tcpMeanMs" && o.SortMetric != "ttfbMeanMs" && o.SortMetric != "totalMeanMs" {
+	if o.SortMetric != "proxyMeanMs" && o.SortMetric != "tcpMeanMs" && o.SortMetric != "ttfbMeanMs" && o.SortMetric != "totalMeanMs" {
 		return errors.New("invalid sort metric")
 	}
 	if _, ok := c.Profiles[o.ActiveProfile]; !ok {

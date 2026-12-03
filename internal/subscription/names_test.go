@@ -21,8 +21,8 @@ func TestNameTemplatesAndPublicationNodeDetails(t *testing.T) {
 	}
 	defer s.Close()
 	byProfile := map[string][]model.Result{
-		"official": {{Candidate: model.Candidate{IP: netip.MustParseAddr("192.0.2.1"), Port: 443, Scheme: "https"}, Colo: "HKG", TCPMeanMs: 12.345, TraceVerified: true}},
-		"relay":    {{Candidate: model.Candidate{IP: netip.MustParseAddr("2001:db8::1"), Port: 8443, Scheme: "https"}, Colo: "NRT", TCPMeanMs: 20, TraceVerified: true}},
+		"official": {{Candidate: model.Candidate{IP: netip.MustParseAddr("192.0.2.1"), Port: 443, Scheme: "https"}, Colo: "HKG", TCPMeanMs: 12.345, ProxyMeanMs: 4.567, TraceVerified: true}},
+		"relay":    {{Candidate: model.Candidate{IP: netip.MustParseAddr("2001:db8::1"), Port: 8443, Scheme: "https"}, Colo: "NRT", TCPMeanMs: 20, ProxyMeanMs: 6.789, TraceVerified: true}},
 	}
 	m, err := Open(s, func(profile, run string) (model.Snapshot, error) {
 		return model.Snapshot{Results: byProfile[profile]}, nil
@@ -48,10 +48,10 @@ func TestNameTemplatesAndPublicationNodeDetails(t *testing.T) {
 	if err != nil || len(nodes) != 2 || revision == "" {
 		t.Fatalf("nodes: %+v %v", nodes, err)
 	}
-	if nodes[0].Name != "测试订阅#中国香港#official#192.0.2.1#12.35ms" || nodes[1].Name != "测试订阅#日本东京#relay#2001:db8::1#20.00ms" {
+	if nodes[0].Name != "测试订阅#中国香港#official#192.0.2.1#4.57ms" || nodes[1].Name != "测试订阅#日本东京#relay#2001:db8::1#6.79ms" {
 		t.Fatalf("wrong names: %+v", nodes)
 	}
-	if nodes[0].Source != "official" || nodes[1].Source != "relay" || nodes[0].Latency == nil || *nodes[0].Latency != 12.345 {
+	if nodes[0].Source != "official" || nodes[1].Source != "relay" || nodes[0].Latency == nil || *nodes[0].Latency != 4.567 {
 		t.Fatalf("wrong metadata: %+v", nodes)
 	}
 	data, _ := json.Marshal(nodes)
@@ -61,7 +61,7 @@ func TestNameTemplatesAndPublicationNodeDetails(t *testing.T) {
 	byProfile["official"][0].TCPMeanMs = 90
 	byProfile["official"][0].Colo = "SIN"
 	next, _, _ := m.Nodes("mixed")
-	if *next[0].Latency != 12.345 || next[0].Region != "中国香港" {
+	if *next[0].Latency != 4.567 || next[0].Region != "中国香港" {
 		t.Fatal("node metadata changed with current results")
 	}
 	links, _ := m.Links("mixed", "http://127.0.0.1:19199")
@@ -86,7 +86,7 @@ func TestNameTemplatesAndPublicationNodeDetails(t *testing.T) {
 		t.Fatal(err)
 	}
 	nodes, _, _ = m.Nodes("mixed")
-	if nodes[0].Name != "日本东京#1#2001:db8::1:8443#20.00ms" {
+	if nodes[0].Name != "新加坡#1#192.0.2.1:443#4.57ms" {
 		t.Fatal(nodes[0].Name)
 	}
 	published, _ = m.Authorize(u.Query().Get("token"))

@@ -58,7 +58,7 @@ func TestRegionLimitPatchValidationAndPersistence(t *testing.T) {
 			t.Fatalf("patch: %v %v %+v", err, restart, next.Optimization)
 		}
 		loaded, err := config.Load(a.Store)
-		if err != nil || loaded.Optimization.PerRegionLimit != int(value) || loaded.Optimization.TopN != 50 {
+		if err != nil || loaded.Optimization.PerRegionLimit != int(value) || loaded.Optimization.TopN != 100 {
 			t.Fatal("patch lost region limit or unrelated options")
 		}
 	}

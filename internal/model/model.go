@@ -24,6 +24,7 @@ type Sample struct {
 	TLSMs   float64 `json:"tlsMs"`
 	TTFBMs  float64 `json:"ttfbMs"`
 	TotalMs float64 `json:"totalMs"`
+	ProxyMs float64 `json:"proxyMs,omitempty"`
 }
 type Result struct {
 	Candidate
@@ -34,6 +35,7 @@ type Result struct {
 	TLSMeanMs        float64    `json:"tlsMeanMs"`
 	TTFBMeanMs       float64    `json:"ttfbMeanMs"`
 	TotalMeanMs      float64    `json:"totalMeanMs"`
+	ProxyMeanMs      float64    `json:"proxyMeanMs,omitempty"`
 	TraceVerified    bool       `json:"traceVerified"`
 	WSVerified       bool       `json:"wsVerified"`
 	ProtocolVerified bool       `json:"protocolVerified"`
@@ -42,6 +44,14 @@ type Result struct {
 	Source           string     `json:"source"`
 	ObservedExitIP   netip.Addr `json:"observedExitIp"`
 }
+
+func (r Result) LatencyMeanMs() float64 {
+	if r.ProxyMeanMs > 0 {
+		return r.ProxyMeanMs
+	}
+	return r.TCPMeanMs
+}
+
 type Snapshot struct {
 	RunID          string    `json:"runId"`
 	ProfileID      string    `json:"profileId"`

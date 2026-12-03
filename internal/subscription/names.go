@@ -43,7 +43,7 @@ func nodeName(s Subscription, r model.Result, index int) string {
 	}
 	return strings.NewReplacer(
 		"{source}", r.Source, "{name}", s.Name, "{region}", region.Name(r.Colo),
-		"{ip}", r.IP.Unmap().String(), "{latency}", fmt.Sprintf("%.2fms", r.TCPMeanMs),
+		"{ip}", r.IP.Unmap().String(), "{latency}", fmt.Sprintf("%.2fms", r.LatencyMeanMs()),
 		"{port}", strconv.Itoa(r.Port), "{index}", strconv.Itoa(index),
 	).Replace(template)
 }

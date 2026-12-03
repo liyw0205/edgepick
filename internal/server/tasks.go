@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"strconv"
@@ -27,7 +28,13 @@ func (s *Server) taskAPI(w http.ResponseWriter, r *http.Request) bool {
 			out["resultCount"] = len(snapshot.Results)
 			out["finishedAt"] = snapshot.FinishedAt
 			if len(snapshot.Results) > 0 {
-				out["bestTcpMeanMs"] = snapshot.Results[0].TCPMeanMs
+				best := math.MaxFloat64
+				for _, result := range snapshot.Results {
+					if latency := result.LatencyMeanMs(); latency < best {
+						best = latency
+					}
+				}
+				out["bestProxyMeanMs"] = best
 			}
 		}
 		for _, schedule := range s.App.Scheduler.List() {
@@ -153,9 +160,9 @@ func (s *Server) taskAPI(w http.ResponseWriter, r *http.Request) bool {
 			w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 			w.Header().Set("Content-Disposition", `attachment; filename="results.csv"`)
 			writer := csv.NewWriter(w)
-			_ = writer.Write([]string{"ip", "port", "scheme", "tcpMeanMs", "lossPercent", "colo", "region", "source", "traceVerified", "wsVerified"})
+			_ = writer.Write([]string{"ip", "port", "scheme", "proxyMeanMs", "tcpMeanMs", "lossPercent", "colo", "region", "source", "traceVerified", "wsVerified"})
 			for _, result := range snapshot.Results {
-				_ = writer.Write([]string{result.IP.String(), strconv.Itoa(result.Port), result.Scheme, fmt.Sprintf("%.3f", result.TCPMeanMs), fmt.Sprintf("%.2f", result.LossPercent), result.Colo, result.Region, result.Source, strconv.FormatBool(result.TraceVerified), strconv.FormatBool(result.WSVerified)})
+				_ = writer.Write([]string{result.IP.String(), strconv.Itoa(result.Port), result.Scheme, fmt.Sprintf("%.3f", result.ProxyMeanMs), fmt.Sprintf("%.3f", result.TCPMeanMs), fmt.Sprintf("%.2f", result.LossPercent), result.Colo, result.Region, result.Source, strconv.FormatBool(result.TraceVerified), strconv.FormatBool(result.WSVerified)})
 			}
 			writer.Flush()
 		case "", "txt":
