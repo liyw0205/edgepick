@@ -27,7 +27,7 @@ func TestPOSIXInstallers(t *testing.T) {
 			if _, err := exec.LookPath(shell[0]); err != nil {
 				t.Skip("shell not installed")
 			}
-			for _, scenario := range []string{"success", "checksum", "traversal", "duplicate", "version", "start-failure", "running"} {
+			for _, scenario := range []string{"success", "checksum", "traversal", "duplicate", "version", "start-failure", "running", "default-user", "default-termux"} {
 				t.Run(scenario, func(t *testing.T) {
 					tmp := t.TempDir()
 					fake := filepath.Join(tmp, "tools")
@@ -35,7 +35,10 @@ func TestPOSIXInstallers(t *testing.T) {
 						t.Fatal(err)
 					}
 					target, machine := "linux-amd64", "x86_64"
-					if runtime.GOOS == "android" {
+					if runtime.GOARCH == "arm64" {
+						target, machine = "linux-arm64", "aarch64"
+					}
+					if scenario == "default-termux" {
 						target, machine = "android-arm64-termux", "aarch64"
 					}
 					write := func(name, content string) {
@@ -45,6 +48,7 @@ func TestPOSIXInstallers(t *testing.T) {
 						}
 					}
 					write(filepath.Join(fake, "uname"), "#!/bin/sh\ncase \"$1\" in -m) echo "+machine+";; -s) echo Linux;; -o) echo Linux;; esac\n")
+					write(filepath.Join(fake, "id"), "#!/bin/sh\necho ${EDGEPICK_FIXTURE_UID:-1000}\n")
 					write(filepath.Join(fake, "curl"), `#!/bin/sh
 set -eu
 url= dest=
@@ -99,6 +103,15 @@ case "$url" in */releases/latest|*/releases/tags/*) cp "$EDGEPICK_FIXTURE_DIR/re
 					write(filepath.Join(tmp, "release.json"), string(metadata))
 					install := filepath.Join(tmp, "install space")
 					dataDir := filepath.Join(tmp, "data space")
+					home := filepath.Join(tmp, "home")
+					_ = os.MkdirAll(home, 0700)
+					prefix := ""
+					if scenario == "default-user" {
+						install = filepath.Join(home, ".local")
+					} else if scenario == "default-termux" {
+						prefix = filepath.Join(tmp, "com.termux", "files", "usr")
+						install = prefix
+					}
 					_ = os.MkdirAll(filepath.Join(install, "bin"), 0700)
 					_ = os.Mkdir(dataDir, 0700)
 					original := "#!/bin/sh\nexit 1\n"
@@ -109,12 +122,17 @@ case "$url" in */releases/latest|*/releases/tags/*) cp "$EDGEPICK_FIXTURE_DIR/re
 					write(filepath.Join(dataDir, "config.json"), "preserve-me")
 					for attempt := 0; attempt < 2; attempt++ {
 						args := append([]string{}, shell[1:]...)
-						args = append(args, filepath.Join(root, "scripts", "install.sh"), "--install-dir", install, "--data-dir", dataDir, "--version", "v0.2.0", "--start")
+						args = append(args, filepath.Join(root, "scripts", "install.sh"))
+						if scenario != "default-user" && scenario != "default-termux" {
+							args = append(args, "--install-dir", install)
+						}
+						args = append(args, "--data-dir", dataDir, "--version", "v0.2.0", "--start")
 						cmd := exec.Command(shell[0], args...)
-						cmd.Env = append(os.Environ(), "PATH="+fake+string(os.PathListSeparator)+os.Getenv("PATH"), "EDGEPICK_FIXTURE_DIR="+tmp, "PREFIX=")
+						cmd.Env = append(os.Environ(), "PATH="+fake+string(os.PathListSeparator)+os.Getenv("PATH"), "HOME="+home, "EDGEPICK_FIXTURE_DIR="+tmp, "EDGEPICK_FIXTURE_UID=1000", "PREFIX="+prefix)
 						cmd.Dir = tmp
 						output, err := cmd.CombinedOutput()
-						if scenario == "success" {
+						succeeds := scenario == "success" || scenario == "default-user" || scenario == "default-termux"
+						if succeeds {
 							if err != nil {
 								t.Fatalf("install %d: %v\n%s", attempt, err, output)
 							}
@@ -127,7 +145,7 @@ case "$url" in */releases/latest|*/releases/tags/*) cp "$EDGEPICK_FIXTURE_DIR/re
 						if string(got) != "preserve-me" {
 							t.Fatal("data overwritten")
 						}
-						if scenario != "success" {
+						if !succeeds {
 							got, _ := os.ReadFile(filepath.Join(install, "bin", "edgepick"))
 							if string(got) != original {
 								t.Fatal("previous installation not preserved")

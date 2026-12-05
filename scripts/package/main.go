@@ -98,7 +98,7 @@ func run(target, output, check string) error {
 	if goos == "windows" {
 		ext = "ps1"
 	}
-	for _, name := range []string{"start", "stop", "restart", "install"} {
+	for _, name := range []string{"start", "stop", "restart", "install", "update", "uninstall"} {
 		p := "scripts/" + name + "." + ext
 		files[p] = p
 	}
@@ -261,7 +261,7 @@ func checkPackage(name, target, version string) error {
 		ext = "ps1"
 	}
 	allowed := map[string]bool{binary: true, "VERSION": true, "README.md": true, "LICENSE": true, "THIRD_PARTY_NOTICES.md": true, "config.example.json": true}
-	for _, name := range []string{"start", "stop", "restart", "install"} {
+	for _, name := range []string{"start", "stop", "restart", "install", "update", "uninstall"} {
 		allowed["scripts/"+name+"."+ext] = true
 	}
 	seen := map[string]bool{}

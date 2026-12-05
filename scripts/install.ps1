@@ -1,11 +1,23 @@
 param(
-    [string]$InstallDir = (Get-Location).Path,
+    [string]$InstallDir = '',
     [string]$DataDir = (Join-Path (Get-Location).Path '.cfip'),
     [string]$Version = '',
     [switch]$Start
 )
 $ErrorActionPreference = 'Stop'
 $repo = 'liyw0205/edgepick'
+$installDirSpecified = -not [string]::IsNullOrWhiteSpace($InstallDir)
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = [Security.Principal.WindowsPrincipal]::new($identity)
+$isAdministrator = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $installDirSpecified) {
+    if ($isAdministrator) {
+        $InstallDir = Join-Path $env:ProgramFiles 'EdgePick'
+    } else {
+        $programs = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Programs' } else { Join-Path $HOME 'AppData/Local/Programs' }
+        $InstallDir = Join-Path $programs 'EdgePick'
+    }
+}
 $InstallDir = [IO.Path]::GetFullPath($InstallDir)
 $DataDir = [IO.Path]::GetFullPath($DataDir)
 
@@ -25,7 +37,8 @@ $asset = "edgepick-$target.zip"
 $base = "https://github.com/$repo/releases/download/$($release.tag_name)"
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString('N'))
 $stage = Join-Path $tmp 'edgepick.exe'
-$destination = Join-Path (Join-Path $InstallDir 'bin') 'edgepick.exe'
+$binDir = Join-Path $InstallDir 'bin'
+$destination = Join-Path $binDir 'edgepick.exe'
 if (Test-Path $destination) {
     & $destination --data-dir $DataDir status *> $null
     if ($LASTEXITCODE -eq 0) { throw 'Service is running. Use edgepick update install, or stop it before reinstalling.' }
@@ -48,7 +61,7 @@ try {
         $seen = @{}
         foreach ($entry in $zip.Entries) {
             $name = $entry.FullName
-            if ($seen.ContainsKey($name) -or $name -match '(^/|\\|:|(^|/)\.\.(/|$))' -or $name -notmatch '^(bin/|scripts/|licenses/|bin/edgepick\.exe|VERSION|README\.md|LICENSE|THIRD_PARTY_NOTICES\.md|config\.example\.json|scripts/(install|start|stop|restart)\.ps1|licenses/[^\r\n]+)$') { throw "Unsafe package entry: $name" }
+            if ($seen.ContainsKey($name) -or $name -match '(^/|\\|:|(^|/)\.\.(/|$))' -or $name -notmatch '^(bin/|scripts/|licenses/|bin/edgepick\.exe|VERSION|README\.md|LICENSE|THIRD_PARTY_NOTICES\.md|config\.example\.json|scripts/(install|update|uninstall|start|stop|restart)\.ps1|licenses/[^\r\n]+)$') { throw "Unsafe package entry: $name" }
             $seen[$name] = $true
             if ($entry.Length -gt 134217728) { throw 'Package entry exceeds size limit.' }
             if ((($entry.ExternalAttributes -shr 16) -band 0xF000) -eq 0xA000) { throw 'Symbolic links are not allowed.' }
@@ -65,7 +78,6 @@ try {
     $reported = (& $stage version --json | ConvertFrom-Json)
     $expectedTarget = if ($target -eq 'windows-amd64') { 'windows-amd64' } else { 'windows-arm64' }
     if ($reported.version -ne $release.tag_name -or $reported.target -ne $expectedTarget) { throw 'Binary target/version verification failed.' }
-    $binDir = Split-Path $destination -Parent
     New-Item -ItemType Directory -Path $binDir -Force | Out-Null
     $backup = Join-Path $tmp 'previous.exe'
     if (Test-Path $destination) { Copy-Item $destination $backup }
@@ -77,6 +89,19 @@ try {
     } catch {
         if (Test-Path $backup) { Copy-Item -Force $backup $destination } else { Remove-Item -Force $destination }
         throw 'Install/start failed; the previous binary was restored and data was left untouched.'
+    }
+    if (-not $installDirSpecified) {
+        $scope = if ($isAdministrator) { [EnvironmentVariableTarget]::Machine } else { [EnvironmentVariableTarget]::User }
+        $path = [Environment]::GetEnvironmentVariable('Path', $scope)
+        $entries = @($path -split ';' | Where-Object { $_ })
+        if (-not ($entries | Where-Object { [string]::Equals($_.TrimEnd('\'), $binDir.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase) })) {
+            $updatedPath = (@($entries) + $binDir) -join ';'
+            [Environment]::SetEnvironmentVariable('Path', $updatedPath, $scope)
+        }
+        if (-not (($env:Path -split ';') | Where-Object { [string]::Equals($_.TrimEnd('\'), $binDir.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase) })) {
+            $env:Path = "$binDir;$env:Path"
+        }
+        Write-Output "Added $binDir to the $($scope.ToString().ToLowerInvariant()) PATH. Open a new terminal to use edgepick.exe."
     }
     Write-Output "Installed EdgePick $($release.tag_name) ($target) at $destination"
     Write-Output "Data directory: $DataDir"

@@ -3,7 +3,7 @@ set -eu
 umask 077
 
 repo=liyw0205/edgepick
-install_dir=$PWD
+install_dir=
 data_dir=$PWD/.cfip
 version=
 start=0
@@ -44,10 +44,11 @@ validate_tag() {
 
 machine=$(uname -m)
 system=$(uname -s)
+os_flavor=$(uname -o 2>/dev/null || true)
 android=0
 if [ -n "${PREFIX:-}" ] && case "$PREFIX" in *com.termux*|*/termux/*) true ;; *) false ;; esac; then
 	android=1
-elif [ -x /system/bin/getprop ] || [ "$(uname -o 2>/dev/null || true)" = Android ]; then
+elif [ "$os_flavor" = Android ] || { [ -x /system/bin/getprop ] && [ "$os_flavor" != Linux ]; }; then
 	android=1
 fi
 
@@ -76,6 +77,17 @@ else
 	esac
 fi
 
+if [ -z "$install_dir" ]; then
+	if [ "$android" -eq 1 ]; then
+		install_dir=${PREFIX:?Termux PREFIX is not set}
+	elif [ "$(id -u)" -eq 0 ]; then
+		install_dir=/usr/local
+	else
+		: "${HOME:?HOME is not set}"
+		install_dir=$HOME/.local
+	fi
+fi
+
 if [ -z "$version" ]; then
 	api=https://api.github.com/repos/$repo/releases/latest
 else
@@ -83,7 +95,7 @@ else
 	api="https://api.github.com/repos/$repo/releases/tags/$version"
 fi
 
-mkdir -p "$install_dir"
+mkdir -p "$install_dir/bin"
 install_dir=$(cd "$install_dir" && pwd -P)
 case "$data_dir" in /*) ;; *) data_dir=$PWD/$data_dir ;; esac
 destination=$install_dir/bin/$binary
@@ -150,7 +162,7 @@ while IFS= read -r entry; do
 		*../*|../*|/*|*\\*|*:*|*/.cfip/*|doc|doc/*|docs|docs/*) printf 'Unsafe package entry: %s\n' "$entry" >&2; exit 1 ;;
 	esac
 	case "$entry" in
-		bin/|scripts/|licenses/|bin/edgepick|VERSION|README.md|LICENSE|THIRD_PARTY_NOTICES.md|config.example.json|scripts/install.sh|scripts/start.sh|scripts/stop.sh|scripts/restart.sh|licenses/*) ;;
+		bin/|scripts/|licenses/|bin/edgepick|VERSION|README.md|LICENSE|THIRD_PARTY_NOTICES.md|config.example.json|scripts/install.sh|scripts/update.sh|scripts/uninstall.sh|scripts/start.sh|scripts/stop.sh|scripts/restart.sh|licenses/*) ;;
 		*) printf 'Unexpected package entry: %s\n' "$entry" >&2; exit 1 ;;
 	esac
 done < "$tmp/entries"
@@ -160,7 +172,7 @@ mkdir -p "$tmp/stage" "$install_dir/bin"
 unzip -p "$tmp/$asset" "bin/$binary" > "$tmp/stage/$binary"
 unzip -p "$tmp/$asset" VERSION > "$tmp/stage/VERSION"
 [ "$(tr -d '\r\n' < "$tmp/stage/VERSION")" = "$tag" ] || { printf '%s\n' 'Package VERSION does not match the release.' >&2; exit 1; }
-chmod 700 "$tmp/stage/$binary"
+chmod 755 "$tmp/stage/$binary"
 reported=$("$tmp/stage/$binary" version --json)
 reported_version=$(printf '%s' "$reported" | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')
 reported_target=$(printf '%s' "$reported" | sed -n 's/.*"target":"\([^"]*\)".*/\1/p')
@@ -172,7 +184,7 @@ if ! mv "$tmp/stage/$binary" "$destination"; then
 	if [ -f "$backup" ]; then mv "$backup" "$destination"; fi
 	exit 1
 fi
-chmod 700 "$destination"
+chmod 755 "$destination"
 if ! "$destination" version --json >/dev/null 2>&1; then
 	if [ -f "$backup" ]; then mv "$backup" "$destination"; else rm -f "$destination"; fi
 	printf '%s\n' 'Installed binary failed its local startup check; previous version restored.' >&2
@@ -189,4 +201,8 @@ fi
 
 printf 'Installed EdgePick %s (%s) at %s\n' "$tag" "$target" "$destination"
 printf 'Data directory: %s\n' "$data_dir"
-printf 'Run: %s --data-dir %s start\n' "$destination" "$data_dir"
+printf 'Run: "%s" --data-dir "%s" start\n' "$destination" "$data_dir"
+case ":${PATH}:" in
+	*":$install_dir/bin:"*) ;;
+	*) printf 'Add this directory to PATH to run edgepick directly: %s\n' "$install_dir/bin" ;;
+esac

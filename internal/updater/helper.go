@@ -116,7 +116,18 @@ func RunHelper(dir, id string) (result error) {
 	// Stage beside the destination so the final rename remains on one filesystem.
 	replacement := p.Executable + ".new-" + id
 	backup := p.Executable + ".previous-" + id
-	if err = copyFile(p.Staged, replacement, 0700); err != nil {
+	installed, err := os.Stat(p.Executable)
+	if err != nil {
+		_ = finish("failed", err)
+		s.Close()
+		return err
+	}
+	err = copyFile(p.Staged, replacement, installed.Mode().Perm())
+	if err == nil {
+		err = os.Chmod(replacement, installed.Mode().Perm())
+	}
+	if err != nil {
+		_ = os.Remove(replacement)
 		_ = finish("failed", err)
 		s.Close()
 		return err

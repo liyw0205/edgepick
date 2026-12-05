@@ -224,6 +224,15 @@ func TestHelperReplacementAndMigrationRollback(t *testing.T) {
 			staged := filepath.Join(updateDir, "new-edgepick"+suffix)
 			copyTestExecutable(t, old, "v0.1.0", false)
 			copyTestExecutable(t, staged, "v0.2.0", fail)
+			oldMode := os.FileMode(0700)
+			if tc.schema == 2 {
+				oldMode = 0755
+			}
+			if suffix == "" {
+				if err = os.Chmod(old, oldMode); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if err = updater.VerifyLocalBinary(context.Background(), staged, "v0.2.0", updater.NativeTarget()); err != nil {
 				t.Fatal(err)
 			}
@@ -250,6 +259,15 @@ func TestHelperReplacementAndMigrationRollback(t *testing.T) {
 			t.Cleanup(func() { _ = service.Stop(dir) })
 			if err = updater.RunHelper(dir, id); err != nil {
 				t.Fatal(err)
+			}
+			if suffix == "" {
+				info, err := os.Stat(old)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if info.Mode().Perm() != oldMode {
+					t.Fatalf("update changed executable permissions: got %o, want %o", info.Mode().Perm(), oldMode)
+				}
 			}
 			client, err := service.Connect(dir)
 			if err != nil {

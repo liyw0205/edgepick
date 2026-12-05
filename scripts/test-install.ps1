@@ -5,6 +5,14 @@ $Archive = [IO.Path]::GetFullPath($Archive)
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('edgepick-installer-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $testRoot | Out-Null
 $installer = Join-Path $PSScriptRoot 'install.ps1'
+$updater = Join-Path $PSScriptRoot 'update.ps1'
+$uninstaller = Join-Path $PSScriptRoot 'uninstall.ps1'
+foreach ($script in @($installer, $updater, $uninstaller)) {
+    $tokens = $null
+    $parseErrors = $null
+    [Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$parseErrors) | Out-Null
+    if ($parseErrors) { throw "PowerShell syntax errors in ${script}: $parseErrors" }
+}
 function Invoke-RestMethod { param($Uri, $Headers) return @{ tag_name = $env:EDGEPICK_FIXTURE_VERSION } }
 function Invoke-WebRequest {
     param($Uri, $Headers, $OutFile)
@@ -45,6 +53,28 @@ try {
             if ($scenario -eq 'success' -and $failed) { throw "Valid install failed on attempt $attempt" }
             if ($scenario -ne 'success' -and -not $failed) { throw "Invalid $scenario install succeeded" }
             if ([IO.File]::ReadAllText($sentinel) -ne $sentinelText) { throw 'Runtime data changed' }
+        }
+        if ($scenario -eq 'success') {
+            $binary = Join-Path $install 'bin/edgepick.exe'
+            $failed = $false
+            try {
+                & $updater -Source 'invalid-fixture-source' -DataDir $data -InstallDir $install 2>$null
+                $failed = $LASTEXITCODE -ne 0
+            } catch { $failed = $true }
+            if (-not $failed) { throw 'Update wrapper did not forward the invalid download source.' }
+            if (-not (Test-Path -LiteralPath $binary)) { throw 'Update failure removed the binary.' }
+            $pathBefore = $env:Path
+            $otherTool = Join-Path $install 'bin/other-tool.txt'
+            [IO.File]::WriteAllText($otherTool, 'preserve-me')
+            & $uninstaller -InstallDir $install -DataDir $data
+            if (Test-Path -LiteralPath $binary) { throw 'Uninstall did not remove the binary.' }
+            if ([IO.File]::ReadAllText($sentinel) -ne $sentinelText) { throw 'Uninstall removed runtime data.' }
+            if ($env:Path -ne $pathBefore) { throw 'Uninstall changed PATH for a custom installation.' }
+            & $installer -InstallDir $install -DataDir $data -Version $env:EDGEPICK_FIXTURE_VERSION
+            & $uninstaller -InstallDir $install -DataDir $data -PurgeData -Yes
+            if (Test-Path -LiteralPath $data) { throw 'Explicit data purge did not remove runtime data.' }
+            if ([IO.File]::ReadAllText($otherTool) -ne 'preserve-me') { throw 'Uninstall changed an unrelated program.' }
+            Write-Output 'PowerShell maintenance fixtures passed: update failure, preserve data, purge data, custom PATH'
         }
         Write-Output "PowerShell installer fixture passed: $scenario"
     }

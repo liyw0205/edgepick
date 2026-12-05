@@ -14,12 +14,14 @@ Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
 ## 安装
 
-在希望保存 `.cfip/` 的可写、可执行工作目录运行。类 Unix 系统安装脚本支持 sh/bash/dash/ash，需要 curl 或 wget、unzip 和 SHA-256 校验工具：
+从希望保存运行数据 `.cfip/` 的目录运行安装脚本。Linux 以 root 执行时默认安装到 `/usr/local/bin`；普通用户默认安装到 `~/.local/bin`。Termux 默认安装到 `$PREFIX/bin`。Windows PowerShell 管理员默认安装到 `%ProgramFiles%\EdgePick\bin` 并加入系统 PATH；普通用户默认安装到 `%LOCALAPPDATA%\Programs\EdgePick\bin` 并加入当前用户 PATH。Windows PATH 更新后请新开终端。Linux 普通用户若 `~/.local/bin` 尚未在 PATH 中，安装器会提示该目录；当前运行数据仍默认写入启动目录的 `.cfip/`。可用 `--install-dir` 或 `-InstallDir` 自定义安装位置。
+
+类 Unix 系统安装脚本支持 sh/bash/dash/ash，需要 curl 或 wget、unzip 和 SHA-256 校验工具：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.sh -o edgepick-install.sh
 sh edgepick-install.sh --version v0.1.0-rc.11 --start
-./bin/edgepick
+edgepick --version
 ```
 
 在 Windows PowerShell 中安装：
@@ -27,10 +29,10 @@ sh edgepick-install.sh --version v0.1.0-rc.11 --start
 ```powershell
 Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.ps1 -OutFile edgepick-install.ps1
 ./edgepick-install.ps1 -Version v0.1.0-rc.11 -Start
-./bin/edgepick.exe
+edgepick.exe --version
 ```
 
-也可下载对应的 ZIP 压缩包，解压后运行 `bin/edgepick` 或 `bin/edgepick.exe`。Android arm64 使用 `android-arm64-termux` 包，不能用 Linux arm64 包；在 Termux 私有目录或有 root 权限的可执行目录运行，不能放在通常禁止执行的共享存储。
+也可下载对应的 ZIP 压缩包，解压后运行 `bin/edgepick` 或 `bin/edgepick.exe`。Android arm64 使用 `android-arm64-termux` 包，不能用 Linux arm64 包；Termux 安装器写入 `$PREFIX/bin`，不要将二进制放在通常禁止执行的共享存储。
 
 打开 `http://设备IP:19199`，输入并确认管理令牌（至少 8 个字符，最多 128 字节），然后填写自己的 edgetunnel 域名（HOST）、UUID 和 WebSocket 路径。首次启动或本机执行 `edgepick auth reset` 后，第一个成功提交管理令牌的人会获得管理权限，请在可信网络中完成设置后再开放端口。端口占用会明确失败，不随机改端口。
 
@@ -71,6 +73,44 @@ IP 结果的中文地区来自 Cloudflare trace 数据中心代码映射，不�
 节点的 TLS 服务器名称（SNI）默认取 edgetunnel HOST。连接优选 IP 时，客户端用该域名进行 TLS 握手并验证证书。需要单独指定域名时，可展开设置页的“高级 TLS 设置”。
 
 `/sub?token=订阅密钥` 根据客户端标识（User-Agent）自动选择格式，也可通过 `format=clash|singbox|v2ray|vless` 明确指定格式。普通旧版 Clash 不支持 VLESS，请使用 Mihomo/Clash Meta。所有格式在本机生成，不调用第三方订阅转换服务。
+
+## 更新与卸载
+
+更新脚本调用已安装程序的内置更新器，保留健康检查和失败回滚。数据目录必须与服务启动时一致，默认取当前目录的 `.cfip/`。Linux/Termux 支持 sh/bash/dash/ash：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/update.sh -o edgepick-update.sh
+sh edgepick-update.sh --data-dir "$PWD/.cfip" --source direct
+```
+
+可加 `--version TAG` 指定目标版本、`--source gh-proxy` 临时使用下载加速源；参数顺序不限。版本信息仍通过 GitHub 直连获取。更新成功后保留原二进制的访问权限，不将系统安装的 `755` 权限改为 `700`。
+
+Windows PowerShell：
+
+```powershell
+Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/update.ps1 -OutFile edgepick-update.ps1
+./edgepick-update.ps1 -DataDir "$PWD/.cfip" -Source direct
+```
+
+Windows 参数为 `-InstallDir`、`-DataDir`、`-Version`、`-Source`。也可直接执行 `edgepick.exe --data-dir PATH update install`。
+
+卸载默认停止当前数据目录对应的服务，仅删除二进制，不删除配置、优选结果、日志或订阅数据：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/uninstall.sh -o edgepick-uninstall.sh
+sh edgepick-uninstall.sh --data-dir "$PWD/.cfip"
+```
+
+Windows PowerShell：
+
+```powershell
+Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/uninstall.ps1 -OutFile edgepick-uninstall.ps1
+./edgepick-uninstall.ps1 -DataDir "$PWD/.cfip"
+```
+
+要同时删除数据，显式加 `--purge-data`（别名 `--purge`）或 `-PurgeData`。脚本会要求确认，非交互运行还需加 `--yes` / `-Yes`。清理目标必须包含普通文件 `config.json`，不能是文件系统根目录、用户主目录、符号链接或与程序的 `bin` 目录重叠的路径；解压目录下的 `.cfip/` 可以清理。发现服务停止失败或存在无法连接的实例记录时，卸载会中止，保留程序和数据。
+
+更新/卸载脚本支持从解压目录、PATH 和系统默认安装目录查找程序；自定义位置可用 `--install-dir PREFIX` / `-InstallDir PREFIX` 指定，前缀不包含末尾的 `bin`。Windows 仅清理默认 EdgePick 专用目录的 PATH 项，不移除自定义共享目录；旧终端需重新打开。Linux/Termux 不修改 shell 启动文件。发行 ZIP 包含这些脚本，发行工作流也将它们作为独立附件发布，测试仍仅在本地执行。
 
 ## 从源码运行
 
