@@ -21,6 +21,7 @@ test.beforeEach(async ({ page }) => {
     if (path === 'config') return request.method() === 'PATCH' ? json({ config, restartRequired: false }) : json(config)
     if (path === 'jobs') return json({ items: [] })
     if (path === 'overview') return json({ resultCount:0 })
+    if (path === 'service/autostart') return json({supported:true,installed:true,enabled:false,active:true,scope:'system'})
     if (path.startsWith('results')) return json({ items: [{ip:'2001:db8:1234:5678:abcd:ef12:3456:789a',port:8443,scheme:'https',tcpMeanMs:20,ttfbMeanMs:32.5,totalMeanMs:40,lossPercent:0,colo:'HKG',region:'中国香港',source:'official',wsVerified:true}], history: [], total: 1 })
     if (path === 'subscriptions') return json({ items: [{ id: 'official', name: 'EdgePick official', profileIds: ['official'], family: 'dual', scheme: 'all', nodeLimit: 50, revision: 1, nodeCount: 0, currentRevision: '' }] })
     if (path === 'clients') return json({ items: [] })
@@ -34,6 +35,60 @@ test.beforeEach(async ({ page }) => {
     if (path === 'events') return route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': fixture\n\n' })
     return json({ error: { message: `unhandled fixture route ${path}` } }, 404)
   })
+})
+
+for (const width of [320, 390, 1440]) {
+  test(`systemd autostart toggles without changing config or stopping service at ${width}px`, async ({page}, testInfo) => {
+    await page.setViewportSize({width, height:800})
+    let enabled = false, failed = false, configWrites = 0
+    await page.route('**/api/service/autostart', route => {
+      if (route.request().method() === 'PUT') {
+        if (failed) return route.fulfill({status:409,json:{error:{message:'systemd 测试失败'}}})
+        enabled = route.request().postDataJSON().enabled
+      }
+      return route.fulfill({json:{supported:true,installed:true,enabled,active:true,scope:'system'}})
+    })
+    page.on('request',request=>{if(request.url().endsWith('/api/config')&&request.method()==='PATCH')configWrites++})
+    await page.goto('/settings')
+    await page.getByLabel('Token',{exact:true}).fill('fixture8')
+    await page.getByLabel('确认 Token').fill('fixture8')
+    await page.getByRole('button',{name:'保存并进入'}).click()
+    const toggle = page.getByRole('switch',{name:'开机自启'})
+    await expect(toggle).not.toBeChecked()
+    await toggle.click()
+    await expect(toggle).toBeChecked()
+    await expect(page.getByRole('status')).toHaveText('开机自启已开启')
+    await toggle.click()
+    await expect(toggle).not.toBeChecked()
+    await expect(page.getByRole('status')).toHaveText('开机自启已关闭')
+    failed = true
+    await toggle.click()
+    await expect(toggle).not.toBeChecked()
+    await expect(page.getByRole('alert')).toHaveText('systemd 测试失败')
+    await expect(page.getByText('运行中',{exact:true})).toBeVisible()
+    expect(configWrites).toBe(0)
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth)).toBe(false)
+    await page.screenshot({path:testInfo.outputPath(`systemd-${width}.png`),fullPage:true,animations:'disabled'})
+  })
+}
+
+test('user services display login autostart and non-Linux hides systemd controls', async ({page}) => {
+  let enabled = false, scope = 'user'
+  await page.route('**/api/service/autostart', route => {
+    if (route.request().method() === 'PUT') enabled = route.request().postDataJSON().enabled
+    return route.fulfill({json:{supported:!!scope,installed:true,enabled,active:true,scope}})
+  })
+  await page.goto('/settings')
+  await page.getByLabel('Token',{exact:true}).fill('fixture8')
+  await page.getByLabel('确认 Token').fill('fixture8')
+  await page.getByRole('button',{name:'保存并进入'}).click()
+  const toggle = page.getByRole('switch',{name:'登录自启'})
+  await toggle.click()
+  await expect(toggle).toBeChecked()
+  await expect(page.getByRole('status')).toHaveText('登录自启已开启')
+  scope = ''
+  await page.getByRole('button',{name:'刷新服务状态'}).click()
+  await expect(page.getByRole('heading',{name:'系统服务'})).toHaveCount(0)
 })
 
 test('first-run token setup opens management controls', async ({ page }) => {

@@ -13,14 +13,23 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/liyw0205/edgepick/internal/autostart"
 	"github.com/liyw0205/edgepick/internal/service"
 	"github.com/liyw0205/edgepick/internal/store"
 )
 
 func launchHelper(executable, id string) error {
+	dir := filepath.Dir(filepath.Dir(filepath.Dir(executable)))
+	installed, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if managed, err := autostart.New().LaunchHelper(installed, executable, dir, id); managed {
+		return err
+	}
 	cmd := exec.Command(executable, "__update-helper", id)
 	service.Detach(cmd)
-	cmd.Env = append(os.Environ(), "EDGEPICK_UPDATE_DIR="+filepath.Dir(filepath.Dir(filepath.Dir(executable))))
+	cmd.Env = append(os.Environ(), "EDGEPICK_UPDATE_DIR="+dir)
 	if err := cmd.Start(); err != nil {
 		return err
 	}

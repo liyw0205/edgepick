@@ -19,6 +19,8 @@ import (
 	_ "time/tzdata"
 
 	"github.com/liyw0205/edgepick/internal/app"
+	"github.com/liyw0205/edgepick/internal/autostart"
+	"github.com/liyw0205/edgepick/internal/paths"
 	"github.com/liyw0205/edgepick/internal/server"
 	"github.com/liyw0205/edgepick/internal/service"
 	"github.com/liyw0205/edgepick/internal/updater"
@@ -46,9 +48,7 @@ func run(args []string) error {
 		return updater.RunHelper(dir, args[1])
 	}
 	dir := os.Getenv("EDGEPICK_DATA_DIR")
-	if dir == "" {
-		dir = ".cfip"
-	}
+	explicitDir := dir != ""
 	noColor := os.Getenv("NO_COLOR") != ""
 	var rest []string
 	for i := 0; i < len(args); i++ {
@@ -59,15 +59,38 @@ func run(args []string) error {
 				return errors.New("--data-dir requires a path")
 			}
 			dir = args[i]
+			if dir == "" {
+				return errors.New("--data-dir requires a nonempty path")
+			}
+			explicitDir = true
 		case "--no-color":
 			noColor = true
 		default:
 			rest = append(rest, args[i])
 		}
 	}
-	dir, err := filepath.Abs(dir)
+	var err error
+	if !explicitDir {
+		dir, err = paths.DefaultDataDir()
+		if err != nil {
+			return err
+		}
+	}
+	dir, err = filepath.Abs(dir)
 	if err != nil {
 		return err
+	}
+	checkLegacy := true
+	if len(rest) > 0 {
+		switch rest[0] {
+		case "help", "--help", "-h", "version", "--version", "data":
+			checkLegacy = false
+		}
+	}
+	if !explicitDir && runtime.GOOS == "linux" && checkLegacy {
+		if err := paths.CheckLegacy(dir); err != nil {
+			return err
+		}
 	}
 	if len(rest) == 0 {
 		if term.IsTerminal(int(os.Stdin.Fd())) {
@@ -77,6 +100,10 @@ func run(args []string) error {
 		return nil
 	}
 	switch rest[0] {
+	case "data":
+		return dataCommand(dir, rest[1:])
+	case "service":
+		return serviceCommand(dir, rest[1:])
 	case "update":
 		return updateCommand(dir, rest[1:])
 	case "optimize", "results", "subscriptions", "schedule":
@@ -108,7 +135,7 @@ func run(args []string) error {
 		}
 		return err
 	case "restart":
-		if _, err := service.Connect(dir); err == nil {
+		if _, err := service.Connect(dir); err == nil || autostart.New().Matches(dir, "") {
 			if err = service.Stop(dir); err != nil {
 				return err
 			}
@@ -145,7 +172,7 @@ func run(args []string) error {
 	}
 }
 func help() {
-	fmt.Println("EdgePick " + version + "\n\nUsage: edgepick [--data-dir PATH] [--no-color] <command>\n\n  serve                 前台运行\n  start|stop|restart     后台服务管理\n  status                服务状态\n  optimize              优选；--profile official|relay --publish --json\n  results               导出；--profile official|relay --format txt|csv|json\n  subscriptions         generate|urls ID；--base-url http://IP:19199\n  schedule              list|add|run|enable|disable|remove\n  update                check|install|status；--version TAG\n  config show|example   查看脱敏配置 / 默认模板\n  config set KEY VALUE  修改配置；VALUE 为 - 时读取标准输入\n  auth reset            重置管理 Token\n  version               版本信息\n\n无参数且有终端时进入中文菜单。默认端口 19199，数据目录 $PWD/.cfip。")
+	fmt.Println("EdgePick " + version + "\n\nUsage: edgepick [--data-dir PATH] [--no-color] <command>\n\n  serve                 前台运行\n  start|stop|restart     后台服务管理\n  status                服务状态\n  data path|migrate     默认数据目录 / 迁移旧数据 --from PATH\n  service               Linux systemd available|status|install|enable|disable|remove\n  optimize              优选；--profile official|relay --publish --json\n  results               导出；--profile official|relay --format txt|csv|json\n  subscriptions         generate|urls ID；--base-url http://IP:19199\n  schedule              list|add|run|enable|disable|remove\n  update                check|install|status；--version TAG\n  config show|example   查看脱敏配置 / 默认模板\n  config set KEY VALUE  修改配置；VALUE 为 - 时读取标准输入\n  auth reset            重置管理 Token\n  version               版本信息\n\n无参数且有终端时进入中文菜单。默认端口 19199。Linux root 数据目录 /var/lib/edgepick，普通用户 $XDG_DATA_HOME/edgepick 或 ~/.local/share/edgepick；其他平台暂保留 $PWD/.cfip。")
 }
 func pretty(b []byte) {
 	var v any
@@ -219,7 +246,7 @@ func menu(dir string, noColor bool) error {
 		if !noColor {
 			title = "\033[36m" + title + "\033[0m"
 		}
-		fmt.Println("\n" + title + "\n1 启动服务   2 服务状态   3 停止服务\n4 查看配置   5 修改 HOST / UUID / WS / 端口\n6 重置管理 Token\n7 优选 IP    8 查看结果   9 生成订阅\n10 订阅链接  11 计划任务  12 更新程序\n13 优选保留设置\n0 退出菜单")
+		fmt.Println("\n" + title + "\n1 启动服务   2 服务状态   3 停止服务\n4 查看配置   5 修改 HOST / UUID / WS / 端口\n6 重置管理 Token\n7 优选 IP    8 查看结果   9 生成订阅\n10 订阅链接  11 计划任务  12 更新程序\n13 优选保留设置  14 Linux 开机自启\n0 退出菜单")
 		fmt.Print("> ")
 		line, err := reader.ReadString('\n')
 		if err != nil {
@@ -230,6 +257,29 @@ func menu(dir string, noColor bool) error {
 		switch choice {
 		case "0":
 			return nil
+		case "14":
+			m := autostart.New()
+			executable, e := os.Executable()
+			if e != nil {
+				actionErr = e
+				break
+			}
+			state := m.Status(dir, executable)
+			if !state.Supported {
+				actionErr = errors.New(state.Reason)
+				break
+			}
+			label := "开机自启"
+			if state.Scope == "user" {
+				label = "登录自启"
+			}
+			fmt.Printf("当前%s: %t。开启? [y/N]: ", label, state.Enabled)
+			value, _ := reader.ReadString('\n')
+			action := "disable"
+			if strings.EqualFold(strings.TrimSpace(value), "y") {
+				action = "enable"
+			}
+			actionErr = serviceCommand(dir, []string{action})
 		case "1":
 			actionErr = run([]string{"--data-dir", dir, "start"})
 		case "2":

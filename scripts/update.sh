@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-data_dir=${EDGEPICK_DATA_DIR:-$PWD/.cfip}
+data_dir=${EDGEPICK_DATA_DIR:-}
 install_dir=
 version=
 source=
@@ -50,6 +50,15 @@ fi
 [ -f "$binary" ] && [ -x "$binary" ] || { printf 'EdgePick binary is not executable: %s\n' "$binary" >&2; exit 1; }
 binary_dir=$(CDPATH= cd "$(dirname "$binary")" && pwd -P)
 binary=$binary_dir/$(basename "$binary")
+if [ -z "$data_dir" ]; then
+	if data_dir=$("$binary" data path 2>/dev/null); then
+		[ -n "$data_dir" ] || { printf '%s\n' 'Empty default data path.' >&2; exit 1; }
+		"$binary" data check
+	else
+		# Older binaries do not have data path and retain their original default.
+		data_dir=$PWD/.cfip
+	fi
+fi
 set --
 [ -z "$version" ] || set -- "$@" --version "$version"
 [ -z "$source" ] || set -- "$@" --source "$source"

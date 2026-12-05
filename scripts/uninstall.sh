@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-data_dir=${EDGEPICK_DATA_DIR:-$PWD/.cfip}
+data_dir=${EDGEPICK_DATA_DIR:-}
 install_dir=
 purge_data=0
 assume_yes=0
@@ -48,6 +48,14 @@ fi
 [ ! -L "$binary" ] || { printf 'Refusing to remove a symbolic-link installation: %s\n' "$binary" >&2; exit 1; }
 binary_dir=$(CDPATH= cd "$(dirname "$binary")" && pwd -P)
 binary=$binary_dir/$(basename "$binary")
+if [ -z "$data_dir" ]; then
+	if data_dir=$("$binary" data path 2>/dev/null); then
+		[ -n "$data_dir" ] || { printf '%s\n' 'Empty default data path.' >&2; exit 1; }
+		"$binary" data check
+	else
+		data_dir=$PWD/.cfip
+	fi
+fi
 case "$data_dir" in /*) ;; *) data_dir=$PWD/$data_dir ;; esac
 
 if [ "$purge_data" -eq 1 ]; then
@@ -84,6 +92,12 @@ if "$binary" --data-dir "$data_dir" status >/dev/null 2>&1; then
 elif [ -e "$data_dir/instance.json" ]; then
 	printf '%s\n' 'An instance record exists but the service is unreachable; refusing to remove the binary.' >&2
 	exit 1
+fi
+
+if service_state=$("$binary" --data-dir "$data_dir" service status 2>/dev/null); then
+	case "$service_state" in
+		*'"scope":"system"'*|*'"scope":"user"'*) "$binary" --data-dir "$data_dir" service remove ;;
+	esac
 fi
 
 rm -f "$binary"

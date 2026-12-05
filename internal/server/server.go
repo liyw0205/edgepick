@@ -17,17 +17,19 @@ import (
 
 	"github.com/liyw0205/edgepick/internal/app"
 	"github.com/liyw0205/edgepick/internal/auth"
+	"github.com/liyw0205/edgepick/internal/autostart"
 )
 
 type Server struct {
-	App     *app.App
-	Assets  fs.FS
-	handler http.Handler
-	writeMu sync.Mutex
+	App       *app.App
+	Assets    fs.FS
+	handler   http.Handler
+	writeMu   sync.Mutex
+	autostart startupManager
 }
 
 func New(a *app.App, assets fs.FS) *Server {
-	s := &Server{App: a, Assets: assets}
+	s := &Server{App: a, Assets: assets, autostart: autostart.New()}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, map[string]any{"ok": true}) })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, map[string]any{"ready": true}) })
@@ -209,6 +211,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.updateAPI(w, r) {
+		return
+	}
+	if s.serviceAPI(w, r) {
 		return
 	}
 	if s.scheduleAPI(w, r) {

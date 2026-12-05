@@ -4,18 +4,19 @@ umask 077
 
 repo=liyw0205/edgepick
 install_dir=
-data_dir=$PWD/.cfip
+data_dir=${EDGEPICK_DATA_DIR:-}
 version=
 start=0
+systemd=1
 
 usage() {
-	printf '%s\n' 'Usage: install.sh [--install-dir PATH] [--data-dir PATH] [--version TAG] [--start]'
+	printf '%s\n' 'Usage: install.sh [--install-dir PATH] [--data-dir PATH] [--version TAG] [--start] [--no-systemd]'
 }
 
 while [ "$#" -gt 0 ]; do
 	case "$1" in
 		--install-dir|--data-dir|--version)
-			[ "$#" -ge 2 ] || { usage >&2; exit 2; }
+			[ "$#" -ge 2 ] && [ -n "$2" ] || { usage >&2; exit 2; }
 			case "$1" in
 				--install-dir) install_dir=$2 ;;
 				--data-dir) data_dir=$2 ;;
@@ -24,6 +25,7 @@ while [ "$#" -gt 0 ]; do
 			shift 2
 			;;
 		--start) start=1; shift ;;
+		--no-systemd) systemd=0; shift ;;
 		-h|--help) usage; exit 0 ;;
 		*) printf 'Unknown option: %s\n' "$1" >&2; usage >&2; exit 2 ;;
 	esac
@@ -85,6 +87,26 @@ if [ -z "$install_dir" ]; then
 	else
 		: "${HOME:?HOME is not set}"
 		install_dir=$HOME/.local
+	fi
+fi
+
+if [ -z "$data_dir" ]; then
+	if [ "$android" -eq 0 ] && [ "$system" = Linux ]; then
+		if [ "$(id -u)" -eq 0 ]; then
+			data_dir=/var/lib/edgepick
+		else
+			case "${XDG_DATA_HOME:-}" in /*) data_dir=$XDG_DATA_HOME/edgepick ;; *) data_dir=${HOME:?HOME is not set}/.local/share/edgepick ;; esac
+		fi
+		if [ ! -f "$data_dir/config.json" ]; then
+			for legacy in "$PWD/.cfip" "$install_dir/bin/.cfip" "$install_dir/.cfip"; do
+				if [ -f "$legacy/config.json" ]; then
+					printf 'Legacy data found: %s. Install with --data-dir "%s" --no-systemd, stop the old service, then use edgepick data migrate --from "%s".\n' "$legacy" "$legacy" "$legacy" >&2
+					exit 1
+				fi
+			done
+		fi
+	else
+		data_dir=$PWD/.cfip
 	fi
 fi
 
@@ -191,8 +213,30 @@ if ! "$destination" version --json >/dev/null 2>&1; then
 	exit 1
 fi
 
+unit_created=0
+if [ "$systemd" -eq 1 ] && [ "$android" -eq 0 ] && [ "$system" = Linux ]; then
+	if "$destination" --data-dir "$data_dir" service available >/dev/null 2>&1; then
+		service_state=$("$destination" --data-dir "$data_dir" service status)
+		case "$service_state" in
+			*'"installed":true'*) ;;
+			*)
+				if ! "$destination" --data-dir "$data_dir" service install; then
+					"$destination" --data-dir "$data_dir" service remove >/dev/null 2>&1 || true
+					if [ -f "$backup" ]; then mv "$backup" "$destination"; else rm -f "$destination"; fi
+					printf '%s\n' 'systemd setup failed; previous binary restored.' >&2
+					exit 1
+				fi
+				unit_created=1
+				;;
+		esac
+	else
+		printf '%s\n' 'systemd is unavailable or the existing service cannot be managed; automatic setup skipped.' >&2
+	fi
+fi
+
 if [ "$start" -eq 1 ]; then
 	if ! "$destination" --data-dir "$data_dir" start; then
+		if [ "$unit_created" -eq 1 ]; then "$destination" --data-dir "$data_dir" service remove >/dev/null 2>&1 || true; fi
 		if [ -f "$backup" ]; then mv "$backup" "$destination"; else rm -f "$destination"; fi
 		printf '%s\n' 'Service startup failed; previous binary restored. Data was left untouched.' >&2
 		exit 1

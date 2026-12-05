@@ -72,6 +72,102 @@ func TestPOSIXUpdateWrapper(t *testing.T) {
 	}
 }
 
+func TestPOSIXMaintenanceDataDefaultsAndSystemdCleanup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fixtures run on Unix")
+	}
+	root, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, shell := range maintenanceShells {
+		if _, err := exec.LookPath(shell.path); err != nil {
+			continue
+		}
+		for _, script := range []string{"update", "uninstall"} {
+			for _, scenario := range []string{"default", "environment", "explicit", "older-binary", "legacy-refusal", "remove-failure"} {
+				if script == "update" && scenario == "remove-failure" {
+					continue
+				}
+				t.Run(shell.name+"/"+script+"/"+scenario, func(t *testing.T) {
+					tmp := t.TempDir()
+					prefix := filepath.Join(tmp, "install prefix")
+					data := filepath.Join(tmp, "user data", "edgepick")
+					binary, callsFile := filepath.Join(prefix, "bin", "edgepick"), filepath.Join(tmp, "calls")
+					if err := os.MkdirAll(filepath.Dir(binary), 0700); err != nil {
+						t.Fatal(err)
+					}
+					program := `#!/bin/sh
+printf '%s\n' "$*" >> "$EDGEPICK_FIXTURE_CALLS"
+if [ "$1" = data ]; then
+ [ "$EDGEPICK_SCENARIO" != older-binary ] || exit 1
+ case "$2" in
+  path) printf '%s\n' "$EDGEPICK_DEFAULT_DATA"; exit 0;;
+  check) [ "$EDGEPICK_SCENARIO" != legacy-refusal ] || { printf '%s\n' 'legacy data found' >&2; exit 1; }; exit 0;;
+ esac
+fi
+case "$3" in
+ update) exit 0;;
+ status) exit 1;;
+ service)
+  [ "$EDGEPICK_SCENARIO" != older-binary ] || exit 1
+  case "$4" in
+   status) printf '%s\n' '{"scope":"system","installed":true}'; exit 0;;
+   remove) [ "$EDGEPICK_SCENARIO" != remove-failure ]; exit $?;;
+  esac;;
+esac
+exit 1
+`
+					if err := os.WriteFile(binary, []byte(program), 0700); err != nil {
+						t.Fatal(err)
+					}
+					args := append([]string(nil), shell.args...)
+					args = append(args, filepath.Join(root, "scripts", script+".sh"), "--install-dir", prefix)
+					environmentData := ""
+					if scenario == "explicit" {
+						environmentData = filepath.Join(tmp, "ignored environment data")
+						args = append(args, "--data-dir", data)
+					} else if scenario == "environment" {
+						environmentData = data
+					} else if scenario == "older-binary" {
+						data = filepath.Join(tmp, ".cfip")
+					}
+					cmd := exec.Command(shell.path, args...)
+					cmd.Dir = tmp
+					cmd.Env = append(os.Environ(), "EDGEPICK_DATA_DIR="+environmentData, "EDGEPICK_DEFAULT_DATA="+data, "EDGEPICK_SCENARIO="+scenario, "EDGEPICK_FIXTURE_CALLS="+callsFile)
+					output, runErr := cmd.CombinedOutput()
+					fails := scenario == "legacy-refusal" || scenario == "remove-failure"
+					if (runErr != nil) != fails {
+						t.Fatalf("maintenance result: %v\n%s", runErr, output)
+					}
+					calls, err := os.ReadFile(callsFile)
+					if err != nil {
+						t.Fatal(err)
+					}
+					wantCheck := scenario != "environment" && scenario != "explicit" && scenario != "older-binary"
+					if strings.Contains(string(calls), "data check\n") != wantCheck {
+						t.Fatalf("default migration guard not respected: %s", calls)
+					}
+					if scenario == "legacy-refusal" {
+						if strings.Contains(string(calls), "--data-dir") {
+							t.Fatalf("maintenance continued after legacy refusal: %s", calls)
+						}
+					} else if !strings.Contains(string(calls), "--data-dir "+data+" ") {
+						t.Fatalf("wrong data directory forwarded: %s", calls)
+					}
+					if script == "uninstall" && scenario != "legacy-refusal" && scenario != "older-binary" && !strings.Contains(string(calls), " service remove\n") {
+						t.Fatalf("uninstall left a systemd service behind: %s", calls)
+					}
+					_, binaryErr := os.Stat(binary)
+					if (script == "uninstall" && !fails) != os.IsNotExist(binaryErr) {
+						t.Fatalf("wrong binary preservation: %v", binaryErr)
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestPOSIXUninstallerPreservesAndPurgesDataExplicitly(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX fixtures run on Unix")

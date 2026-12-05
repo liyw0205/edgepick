@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/liyw0205/edgepick/internal/autostart"
 )
 
 type Instance struct {
@@ -131,6 +133,20 @@ func StartExecutable(dir, executable string) (*Client, error) {
 	if c, err := Connect(dir); err == nil {
 		return c, nil
 	}
+	if managed, err := autostart.New().Start(dir, executable); managed {
+		if err != nil {
+			_, _ = autostart.New().Stop(dir)
+			return nil, fmt.Errorf("systemd start failed: %w", err)
+		}
+		for n := 0; n < 100; n++ {
+			if c, err := Connect(dir); err == nil {
+				return c, nil
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		_, _ = autostart.New().Stop(dir)
+		return nil, errors.New("systemd service did not become ready; check journalctl -u edgepick")
+	}
 	if err := os.MkdirAll(filepath.Join(dir, "logs"), 0700); err != nil {
 		return nil, err
 	}
@@ -186,12 +202,25 @@ func StartExecutable(dir, executable string) (*Client, error) {
 	}
 }
 func Stop(dir string) error {
+	return stop(dir, autostart.New().Stop)
+}
+
+func stop(dir string, systemdStop func(string) (bool, error)) error {
 	c, err := Connect(dir)
+	managed, stopErr := systemdStop(dir)
+	if managed && stopErr != nil {
+		return fmt.Errorf("systemd stop failed: %w", stopErr)
+	}
 	if err != nil {
+		if managed {
+			return nil
+		}
 		return err
 	}
-	if _, err = c.Request("POST", "/api/control/shutdown", nil); err != nil {
-		return err
+	if _, connectErr := Connect(dir); connectErr == nil {
+		if _, err = c.Request("POST", "/api/control/shutdown", nil); err != nil {
+			return err
+		}
 	}
 	for n := 0; n < 100; n++ {
 		if _, err = Connect(dir); err != nil {

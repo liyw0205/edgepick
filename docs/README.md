@@ -2,10 +2,10 @@
 
 Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
-当前为 **v0.1.0-rc.11 候选版本**。发行包和校验文件由版本标签工作流打包发布，见 [发行版下载](https://github.com/liyw0205/edgepick/releases)。安装候选版需明确指定版本。
+当前为 **v0.1.0-rc.12 候选版本**。发行包和校验文件由版本标签工作流打包发布，见 [发行版下载](https://github.com/liyw0205/edgepick/releases)。安装候选版需明确指定版本。
 
 - Go 单文件程序，内嵌适配手机和电脑的网页管理界面，同时提供彩色终端菜单。
-- 默认端口 **19199**，可配置；运行数据保存在工作目录的 `.cfip/`。
+- 默认端口 **19199**，可配置；Linux 数据按系统/用户环境保存，不跟随工作目录或二进制位置。其他平台暂保留工作目录的 `.cfip/`。
 - 官方优选与中转优选，默认 IPv4、HTTPS 443/8443，可选择 IPv6 与其他 HTTP/HTTPS 端口。
 - 并发验证 Cloudflare trace 和地区，默认按平均 TCP 延迟优选；默认保存前 100，每地区最多 10。
 - VLESS + WebSocket 订阅，支持 V2Ray、Mihomo/Clash Meta、sing-box；`/sub` 自动选择格式。
@@ -14,13 +14,15 @@ Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
 ## 安装
 
-从希望保存运行数据 `.cfip/` 的目录运行安装脚本。Linux 以 root 执行时默认安装到 `/usr/local/bin`；普通用户默认安装到 `~/.local/bin`。Termux 默认安装到 `$PREFIX/bin`。Windows PowerShell 管理员默认安装到 `%ProgramFiles%\EdgePick\bin` 并加入系统 PATH；普通用户默认安装到 `%LOCALAPPDATA%\Programs\EdgePick\bin` 并加入当前用户 PATH。Windows PATH 更新后请新开终端。Linux 普通用户若 `~/.local/bin` 尚未在 PATH 中，安装器会提示该目录；当前运行数据仍默认写入启动目录的 `.cfip/`。可用 `--install-dir` 或 `-InstallDir` 自定义安装位置。
+Linux 以 root 执行时默认安装到 `/usr/local/bin`，数据保存到 `/var/lib/edgepick`；普通用户安装到 `~/.local/bin`，数据保存到 `$XDG_DATA_HOME/edgepick`，未设置绝对 `XDG_DATA_HOME` 时使用 `~/.local/share/edgepick`。Linux 普通用户若 `~/.local/bin` 尚未在 PATH 中，安装器会提示该目录。Termux 默认安装到 `$PREFIX/bin`。Windows PowerShell 管理员默认安装到 `%ProgramFiles%\EdgePick\bin` 并加入系统 PATH；普通用户默认安装到 `%LOCALAPPDATA%\Programs\EdgePick\bin` 并加入当前用户 PATH。Windows PATH 更新后请新开终端。Termux 和 Windows 的数据路径与自启行为本轮暂不调整。
+
+安装器、终端启动、更新和卸载共用同一默认数据路径。`--data-dir PATH` 优先于环境变量 `EDGEPICK_DATA_DIR`，后者优先于环境默认；修改安装目录不会改变数据目录。`edgepick data path` 可查看当前解析出的数据目录。
 
 类 Unix 系统安装脚本支持 sh/bash/dash/ash，需要 curl 或 wget、unzip 和 SHA-256 校验工具：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.sh -o edgepick-install.sh
-sh edgepick-install.sh --version v0.1.0-rc.11 --start
+sh edgepick-install.sh --version v0.1.0-rc.12 --start
 edgepick --version
 ```
 
@@ -28,7 +30,7 @@ edgepick --version
 
 ```powershell
 Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.ps1 -OutFile edgepick-install.ps1
-./edgepick-install.ps1 -Version v0.1.0-rc.11 -Start
+./edgepick-install.ps1 -Version v0.1.0-rc.12 -Start
 edgepick.exe --version
 ```
 
@@ -38,7 +40,24 @@ edgepick.exe --version
 
 修改端口可运行 `./bin/edgepick config set server.port 19200`，服务未启动或原端口被占用时也可修改；已运行的服务需要 `./bin/edgepick restart` 才应用监听地址变更。终端菜单也提供配置入口。
 
-配置位于 `.cfip/config.json`；UUID 是只写管理字段，管理令牌不用于订阅链接。官方与中转结果独立保存，兼容导出为 `.cfip/ip_test.txt`。手机客户端应使用可访问的局域网或公开地址，不能使用其他设备的 `127.0.0.1`。
+配置位于数据目录的 `config.json`；UUID 是只写管理字段，管理令牌不用于订阅链接。官方与中转结果独立保存，兼容导出为数据目录下的 `ip_test.txt`。手机客户端应使用可访问的局域网或公开地址，不能使用其他设备的 `127.0.0.1`。
+
+### Linux 服务与旧数据迁移
+
+Linux 安装器连接到可用 systemd 时自动注册并开启自启；`--start` 会立即启动托管服务，不加时等到下一次启动系统或用户会话。root 使用系统服务 `/etc/systemd/system/edgepick.service`；普通用户使用 `$XDG_CONFIG_HOME/systemd/user/edgepick.service`（默认 `~/.config/systemd/user/`）。普通用户服务默认随登录启动；需要无登录开机运行时由管理员配置 `loginctl enable-linger 用户名`，不会自动改变其他用户的会话策略。没有可用 systemd 时明确提示并保留普通后台方式；可用 `--no-systemd` 跳过自动注册。
+
+网页“设置 → 系统服务”可开关自启，操作立即生效，不停止当前服务、不重置配置。root 开关为“开机自启”，用户服务为“登录自启”。终端菜单第 14 项和 `edgepick service enable|disable|status` 提供同一功能；`edgepick service install` 可为已有安装注册服务。`start/stop/restart` 对已注册的托管服务使用 systemd；日志可用 `journalctl -u edgepick` 或 `journalctl --user -u edgepick` 查看。自更新的助手通过独立 transient unit 运行，升级和失败回滚后仍由原 systemd 服务托管。
+
+旧数据不会自动丢弃或静默覆盖。Linux 首次切换默认目录时，如检测到工作目录或旧程序旁的 `.cfip/config.json`，会要求先确认迁移。先用原数据目录停止旧服务，再复制迁移到新的默认目录：
+
+```sh
+edgepick --data-dir /旧路径/.cfip stop
+edgepick data migrate --from /旧路径/.cfip
+edgepick service install
+edgepick start
+```
+
+迁移拒绝运行中的源目录、已存在的目标目录、路径重叠、符号链接和特殊文件；保留配置、Token、UUID、结果和已发布订阅，原目录保留为备份，不复制旧进程记录。也可继续显式使用 `--data-dir /旧路径/.cfip`。如果旧二进制还没有 `data migrate` 命令，可先以 `--no-systemd --data-dir /旧路径/.cfip` 安装新版，再执行以上步骤。已有非本程序创建的 `edgepick.service` 或使用另一套路径的服务不会被自动覆盖，应先手动检查其配置。
 
 ## 使用与更新
 
@@ -50,11 +69,11 @@ edgepick.exe --version
 ./bin/edgepick update check
 ./bin/edgepick update sources
 ./bin/edgepick update test --source gh-proxy
-./bin/edgepick update install --version v0.1.0-rc.11 --source gh-proxy
+./bin/edgepick update install --version v0.1.0-rc.12 --source gh-proxy
 ./bin/edgepick stop
 ```
 
-无参数在终端进入菜单。网页可管理来源、端口、定时计划、订阅、管理令牌和更新。`update` 默认跟随当前版本：候选版检查包含候选版的发行列表，稳定版仅检查稳定版；支持明确选择通道或版本，仅安装比当前版本新的版本。运行中的服务请使用更新器，重新运行安装器会要求先停止服务。默认不安装系统启动项，Linux/Termux/Windows/macOS 的持久运行需按实际环境配置，并保留相同的绝对数据目录。
+无参数在终端进入菜单。网页可管理来源、端口、定时计划、订阅、管理令牌和更新。`update` 默认跟随当前版本：候选版检查包含候选版的发行列表，稳定版仅检查稳定版；支持明确选择通道或版本，仅安装比当前版本新的版本。运行中的服务请使用更新器，重新运行安装器会要求先停止服务。Linux 自动注册可用的 systemd，其他平台暂不安装系统启动项；自定义数据目录必须始终保持一致。
 
 优选页的“每地区保留数”默认 10，设为 0 不限制，设为 5 则每地区最多保留排序指标最低的 5 个端点。默认排序指标是平均 TCP 连接延迟，也可选择首字节耗时或请求总耗时。先排序、去重并应用地区上限，再取总保留数（默认 100），不会从同一地区补足名额；合格地区不足时结果可能少于 100。地区按 IP 结果中显示的中文 trace 地区分组，同城数据中心共用名额，“未知地区”也共用一个名额组。这是延迟排序，不是带宽测速。官方、中转、手动与定时优选共用此设置；旧配置缺少该字段时默认 10，显式保存的 0 会保留。只影响后续优选，不改变已有结果或订阅。
 
@@ -76,11 +95,11 @@ IP 结果的中文地区来自 Cloudflare trace 数据中心代码映射，不�
 
 ## 更新与卸载
 
-更新脚本调用已安装程序的内置更新器，保留健康检查和失败回滚。数据目录必须与服务启动时一致，默认取当前目录的 `.cfip/`。Linux/Termux 支持 sh/bash/dash/ash：
+更新脚本调用已安装程序的内置更新器，保留健康检查和失败回滚。新版通过已安装程序的 `data path` 获取环境默认目录，不要求从数据目录启动；自定义数据目录必须与服务一致。Linux/Termux 支持 sh/bash/dash/ash：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/update.sh -o edgepick-update.sh
-sh edgepick-update.sh --data-dir "$PWD/.cfip" --source direct
+sh edgepick-update.sh --source direct
 ```
 
 可加 `--version TAG` 指定目标版本、`--source gh-proxy` 临时使用下载加速源；参数顺序不限。版本信息仍通过 GitHub 直连获取。更新成功后保留原二进制的访问权限，不将系统安装的 `755` 权限改为 `700`。
@@ -98,7 +117,7 @@ Windows 参数为 `-InstallDir`、`-DataDir`、`-Version`、`-Source`。也可�
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/uninstall.sh -o edgepick-uninstall.sh
-sh edgepick-uninstall.sh --data-dir "$PWD/.cfip"
+sh edgepick-uninstall.sh
 ```
 
 Windows PowerShell：
@@ -108,7 +127,7 @@ Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scrip
 ./edgepick-uninstall.ps1 -DataDir "$PWD/.cfip"
 ```
 
-要同时删除数据，显式加 `--purge-data`（别名 `--purge`）或 `-PurgeData`。脚本会要求确认，非交互运行还需加 `--yes` / `-Yes`。清理目标必须包含普通文件 `config.json`，不能是文件系统根目录、用户主目录、符号链接或与程序的 `bin` 目录重叠的路径；解压目录下的 `.cfip/` 可以清理。发现服务停止失败或存在无法连接的实例记录时，卸载会中止，保留程序和数据。
+要同时删除数据，显式加 `--purge-data`（别名 `--purge`）或 `-PurgeData`。脚本会要求确认，非交互运行还需加 `--yes` / `-Yes`。清理目标必须包含普通文件 `config.json`，不能是文件系统根目录、用户主目录、符号链接或与程序的 `bin` 目录重叠的路径；解压目录下的 `.cfip/` 可以清理。Linux 卸载先停止、禁用并移除本程序创建的 systemd 单元，再删除二进制，默认保留数据。服务身份不匹配、停止失败或存在无法连接的实例记录时卸载会中止，不删除二进制。
 
 更新/卸载脚本支持从解压目录、PATH 和系统默认安装目录查找程序；自定义位置可用 `--install-dir PREFIX` / `-InstallDir PREFIX` 指定，前缀不包含末尾的 `bin`。Windows 仅清理默认 EdgePick 专用目录的 PATH 项，不移除自定义共享目录；旧终端需重新打开。Linux/Termux 不修改 shell 启动文件。发行 ZIP 包含这些脚本，发行工作流也将它们作为独立附件发布，测试仍仅在本地执行。
 
@@ -122,9 +141,9 @@ npm --prefix web run build
 go run ./cmd/edgepick serve
 ```
 
-默认在 `0.0.0.0:19199` 提供管理页面，数据写入当前目录 `.cfip/`。运行 `edgepick start` 可查看本机管理地址。优选需要可访问的 IP 来源及 Cloudflare trace；订阅发布另外需要用户自己的 HOST、UUID，项目不提供可用节点或凭据。
+默认在 `0.0.0.0:19199` 提供管理页面，Linux 使用上述环境数据路径；本地开发需要隔离数据时显式加 `--data-dir "$PWD/.cfip"`。运行 `edgepick start` 可查看本机管理地址。优选需要可访问的 IP 来源及 Cloudflare trace；订阅发布另外需要用户自己的 HOST、UUID，项目不提供可用节点或凭据。
 
-可用终端命令：`serve`、`start`、`stop`、`restart`、`status`、`optimize`、`results`、`subscriptions`、`schedule`、`update`、`config` 和 `auth reset`。具体参数见 `edgepick help`。
+可用终端命令：`serve`、`start`、`stop`、`restart`、`status`、`data`、`service`、`optimize`、`results`、`subscriptions`、`schedule`、`update`、`config` 和 `auth reset`。具体参数见 `edgepick help`。
 
 GitHub Actions 仅负责构建、八个平台打包和发行：推送 `v*` 标签会发布发行版，也可手动触发打包。所有测试在本地按开发环境执行，普通提交和拉取请求（PR）不运行工作流。Go 测试、前端类型检查、Playwright 浏览器测试、客户端配置校验及安装/更新冒烟脚本均保留在仓库；前端测试可运行 `npm --prefix web run test:e2e`，需先在本地安装可用的 Playwright 浏览器。
 
