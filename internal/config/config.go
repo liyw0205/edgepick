@@ -71,7 +71,7 @@ func Default() Config {
 		SchemaVersion: 2, Revision: 1, Server: Server{Bind: "0.0.0.0", Port: 19199},
 		Edgetunnel:   Edgetunnel{WSPath: "/"},
 		Update:       updater.ChannelSettings{Channel: "auto"},
-		Optimization: Optimization{ActiveProfile: "official", Workers: 64, Samples: 3, ConnectTimeoutMs: 2000, ProbeTimeoutMs: 5000, TopN: 100, PerRegionLimit: 10, SortMetric: "proxyMeanMs", VerifyWSBeforePublish: true, CandidateLimitPerFamily: 8192},
+		Optimization: Optimization{ActiveProfile: "official", Workers: 64, Samples: 3, ConnectTimeoutMs: 2000, ProbeTimeoutMs: 5000, TopN: 100, PerRegionLimit: 10, SortMetric: "tcpMeanMs", VerifyWSBeforePublish: true, CandidateLimitPerFamily: 8192},
 		Profiles: map[string]Profile{
 			"official": {Family: "ipv4", HTTPPorts: []int{}, HTTPSPorts: []int{443, 8443}, SourceIDs: []string{"official-v4", "official-v6"}, RespectDeclaredPorts: true},
 			"relay":    {Family: "ipv4", HTTPPorts: []int{}, HTTPSPorts: []int{443, 8443}, SourceIDs: []string{"builtin-relay"}, RespectDeclaredPorts: true},
@@ -98,6 +98,7 @@ func Load(s *store.Store) (Config, error) {
 			c.Optimization.TopN = 100
 		}
 		if c.Optimization.SortMetric == "tcpMeanMs" {
+			// Preserve the migration shape recognized by pre-rc.11 update helpers.
 			c.Optimization.SortMetric = "proxyMeanMs"
 		}
 		c.SchemaVersion = 2
@@ -107,7 +108,10 @@ func Load(s *store.Store) (Config, error) {
 		if err = s.WriteJSON("config.json", c); err != nil {
 			return c, err
 		}
-		return c, nil
+	}
+	// Normalize the retired metric in memory; older update helpers require unchanged persisted settings.
+	if c.Optimization.SortMetric == "proxyMeanMs" {
+		c.Optimization.SortMetric = "tcpMeanMs"
 	}
 	return c, c.Validate()
 }

@@ -11,7 +11,7 @@ import (
 
 func TestDefaultsAndSourceValidation(t *testing.T) {
 	c := Default()
-	if c.Optimization.PerRegionLimit != 10 || c.Optimization.TopN != 100 || c.Optimization.SortMetric != "proxyMeanMs" {
+	if c.Optimization.PerRegionLimit != 10 || c.Optimization.TopN != 100 || c.Optimization.SortMetric != "tcpMeanMs" {
 		t.Fatal("unexpected default optimization settings")
 	}
 	if c.Server.Port != 19199 || c.Profiles["official"].Family != "ipv4" || len(c.Profiles["official"].HTTPSPorts) != 2 || c.Profiles["official"].HTTPSPorts[0] != 443 || c.Profiles["official"].HTTPSPorts[1] != 8443 {
@@ -41,7 +41,7 @@ func TestSchemaOneMigratesOnlyLegacyDefaults(t *testing.T) {
 		metric     string
 		wantTopN   int
 		wantMetric string
-	}{{"legacy defaults", 50, "tcpMeanMs", 100, "proxyMeanMs"}, {"custom topN", 25, "tcpMeanMs", 25, "proxyMeanMs"}, {"custom metric", 50, "ttfbMeanMs", 100, "ttfbMeanMs"}} {
+	}{{"legacy defaults", 50, "tcpMeanMs", 100, "tcpMeanMs"}, {"custom topN", 25, "tcpMeanMs", 25, "tcpMeanMs"}, {"custom metric", 50, "ttfbMeanMs", 100, "ttfbMeanMs"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, err := store.Open(t.TempDir())
 			if err != nil {
@@ -63,7 +63,37 @@ func TestSchemaOneMigratesOnlyLegacyDefaults(t *testing.T) {
 			if err = s.ReadJSON("config.json", &saved); err != nil || saved.SchemaVersion != 2 {
 				t.Fatalf("migrated config not persisted: schema=%d err=%v", saved.SchemaVersion, err)
 			}
+			if tc.metric == "tcpMeanMs" && saved.Optimization.SortMetric != "proxyMeanMs" {
+				t.Fatal("persisted migration is incompatible with previous update helpers")
+			}
 		})
+	}
+}
+
+func TestRetiredMetricUsesTCPWithoutRewritingConfig(t *testing.T) {
+	s, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	c := Default()
+	c.Optimization.SortMetric = "proxyMeanMs"
+	c.Optimization.TopN = 25
+	c.Optimization.PerRegionLimit = 0
+	if err = s.WriteJSON("config.json", c); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(s.Path("config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load(s)
+	if err != nil || loaded.Optimization.SortMetric != "tcpMeanMs" || loaded.Optimization.TopN != 25 || loaded.Optimization.PerRegionLimit != 0 || loaded.Revision != c.Revision {
+		t.Fatalf("retired metric normalization: %+v err=%v", loaded.Optimization, err)
+	}
+	after, err := os.ReadFile(s.Path("config.json"))
+	if err != nil || string(before) != string(after) {
+		t.Fatal("loading a legacy metric modified persisted configuration and could break an update")
 	}
 }
 

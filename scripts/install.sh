@@ -147,7 +147,7 @@ fi
 [ -s "$tmp/entries" ] || { printf '%s\n' 'Could not inspect release package.' >&2; exit 1; }
 while IFS= read -r entry; do
 	case "$entry" in
-		*../*|../*|/*|*\\*|*:*|*/.cfip/*|docs|docs/*) printf 'Unsafe package entry: %s\n' "$entry" >&2; exit 1 ;;
+		*../*|../*|/*|*\\*|*:*|*/.cfip/*|doc|doc/*|docs|docs/*) printf 'Unsafe package entry: %s\n' "$entry" >&2; exit 1 ;;
 	esac
 	case "$entry" in
 		bin/|scripts/|licenses/|bin/edgepick|VERSION|README.md|LICENSE|THIRD_PARTY_NOTICES.md|config.example.json|scripts/install.sh|scripts/start.sh|scripts/stop.sh|scripts/restart.sh|licenses/*) ;;

@@ -1,14 +1,12 @@
 package probe
 
 import (
-	"bufio"
 	"context"
 	"crypto/rand"
 	"crypto/sha1"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -21,19 +19,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gorilla/websocket"
 	"github.com/liyw0205/edgepick/internal/config"
 	"github.com/liyw0205/edgepick/internal/model"
 )
-
-const latencyURL = "https://www.gstatic.com/generate_204"
-const latencyHost = "www.gstatic.com"
 
 type Prober struct {
 	DialContext func(context.Context, string, string) (net.Conn, error)
 	RootCAs     *x509.CertPool
 	TraceHost   string
-	Edgetunnel  config.Edgetunnel
 }
 
 func duration(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
@@ -107,9 +100,6 @@ func (p Prober) Probe(ctx context.Context, c model.Candidate, options config.Opt
 	result := model.Result{Candidate: c, Samples: []model.Sample{}}
 	for i := 0; i < options.Samples; i++ {
 		sample, colo, exit, err := p.Sample(ctx, c, options)
-		if err == nil && (p.Edgetunnel.Host != "" || p.Edgetunnel.UUID != "") {
-			sample.ProxyMs, err = p.proxyLatency(ctx, c, options)
-		}
 		if ctx.Err() != nil {
 			return result, ctx.Err()
 		}
@@ -130,181 +120,15 @@ func (p Prober) Probe(ctx context.Context, c model.Candidate, options config.Opt
 		result.TLSMeanMs += sample.TLSMs
 		result.TTFBMeanMs += sample.TTFBMs
 		result.TotalMeanMs += sample.TotalMs
-		result.ProxyMeanMs += sample.ProxyMs
 	}
 	n := float64(result.SuccessCount)
 	result.TCPMeanMs /= n
 	result.TLSMeanMs /= n
 	result.TTFBMeanMs /= n
 	result.TotalMeanMs /= n
-	result.ProxyMeanMs /= n
 	result.TraceVerified = true
 	return result, nil
 }
-
-func (p Prober) proxyLatency(parent context.Context, c model.Candidate, options config.Optimization) (float64, error) {
-	if p.Edgetunnel.Host == "" || p.Edgetunnel.UUID == "" {
-		return 0, errors.New("HOST and UUID are required for proxy latency testing")
-	}
-	ctx, cancel := context.WithTimeout(parent, time.Duration(options.ProbeTimeoutMs)*time.Millisecond)
-	defer cancel()
-	start := time.Now()
-	dial := p.DialContext
-	if dial == nil {
-		dial = (&net.Dialer{Timeout: time.Duration(options.ConnectTimeoutMs) * time.Millisecond}).DialContext
-	}
-	scheme := "ws"
-	if c.Scheme == "https" {
-		scheme = "wss"
-	}
-	endpoint, err := url.Parse(scheme + "://" + p.Edgetunnel.Host + p.Edgetunnel.WSPath)
-	if err != nil {
-		return 0, err
-	}
-	sni := p.Edgetunnel.ServerName
-	if sni == "" {
-		sni = p.Edgetunnel.Host
-	}
-	dialer := websocket.Dialer{
-		Proxy:            nil,
-		HandshakeTimeout: time.Duration(options.ProbeTimeoutMs) * time.Millisecond,
-		TLSClientConfig:  &tls.Config{ServerName: sni, RootCAs: p.RootCAs, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}},
-		NetDialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return dial(ctx, "tcp", c.Address())
-		},
-	}
-	ws, _, err := dialer.DialContext(ctx, endpoint.String(), nil)
-	if err != nil {
-		return 0, fmt.Errorf("WebSocket connect: %w", err)
-	}
-	defer ws.Close()
-	stopClose := context.AfterFunc(ctx, func() { _ = ws.Close() })
-	defer stopClose()
-	stream := newWSStream(ws)
-	defer stream.Close()
-	if deadline, ok := ctx.Deadline(); ok {
-		_ = stream.SetDeadline(deadline)
-	}
-	request, err := vlessRequest(p.Edgetunnel.UUID, latencyHost, 443)
-	if err != nil {
-		return 0, err
-	}
-	if _, err = stream.Write(request); err != nil {
-		return 0, fmt.Errorf("VLESS request: %w", err)
-	}
-	var response [2]byte
-	if _, err = io.ReadFull(stream, response[:]); err != nil {
-		return 0, fmt.Errorf("VLESS response: %w", err)
-	}
-	if response[0] != 0 {
-		return 0, errors.New("unsupported VLESS response version")
-	}
-	if _, err = io.CopyN(io.Discard, stream, int64(response[1])); err != nil {
-		return 0, fmt.Errorf("VLESS response addons: %w", err)
-	}
-	target := tls.Client(stream, &tls.Config{ServerName: latencyHost, RootCAs: p.RootCAs, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}})
-	if err = target.HandshakeContext(ctx); err != nil {
-		return 0, fmt.Errorf("latency target TLS: %w", err)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latencyURL, nil)
-	if err != nil {
-		return 0, err
-	}
-	req.Header.Set("User-Agent", "EdgePick/1")
-	req.Close = true
-	if err = req.Write(target); err != nil {
-		return 0, fmt.Errorf("latency target request: %w", err)
-	}
-	resp, err := http.ReadResponse(bufio.NewReader(io.LimitReader(target, 64<<10)), req)
-	if err != nil {
-		return 0, fmt.Errorf("latency target response: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusNoContent {
-		return 0, fmt.Errorf("latency target returned HTTP %d", resp.StatusCode)
-	}
-	return duration(time.Since(start)), nil
-}
-
-type wsStream struct {
-	conn   *websocket.Conn
-	reader io.Reader
-}
-
-func newWSStream(conn *websocket.Conn) *wsStream { return &wsStream{conn: conn} }
-
-func (s *wsStream) Read(p []byte) (int, error) {
-	for {
-		if s.reader == nil {
-			kind, reader, err := s.conn.NextReader()
-			if err != nil {
-				return 0, err
-			}
-			if kind != websocket.BinaryMessage {
-				return 0, errors.New("non-binary WebSocket message in VLESS stream")
-			}
-			s.reader = reader
-		}
-		n, err := s.reader.Read(p)
-		if err == io.EOF {
-			s.reader = nil
-			if n > 0 {
-				return n, nil
-			}
-			continue
-		}
-		return n, err
-	}
-}
-
-func (s *wsStream) Write(p []byte) (int, error) {
-	if len(p) == 0 {
-		return 0, nil
-	}
-	w, err := s.conn.NextWriter(websocket.BinaryMessage)
-	if err != nil {
-		return 0, err
-	}
-	n, writeErr := w.Write(p)
-	closeErr := w.Close()
-	if writeErr != nil {
-		return n, writeErr
-	}
-	if n != len(p) {
-		return n, io.ErrShortWrite
-	}
-	return n, closeErr
-}
-
-func (s *wsStream) Close() error         { return s.conn.Close() }
-func (s *wsStream) LocalAddr() net.Addr  { return s.conn.UnderlyingConn().LocalAddr() }
-func (s *wsStream) RemoteAddr() net.Addr { return s.conn.UnderlyingConn().RemoteAddr() }
-func (s *wsStream) SetDeadline(t time.Time) error {
-	if err := s.conn.SetReadDeadline(t); err != nil {
-		return err
-	}
-	return s.conn.SetWriteDeadline(t)
-}
-func (s *wsStream) SetReadDeadline(t time.Time) error  { return s.conn.SetReadDeadline(t) }
-func (s *wsStream) SetWriteDeadline(t time.Time) error { return s.conn.SetWriteDeadline(t) }
-
-func vlessRequest(uuid, host string, port uint16) ([]byte, error) {
-	compact := strings.ReplaceAll(uuid, "-", "")
-	id, err := hex.DecodeString(compact)
-	if err != nil || len(id) != 16 {
-		return nil, errors.New("invalid VLESS UUID")
-	}
-	if len(host) == 0 || len(host) > 255 {
-		return nil, errors.New("invalid VLESS destination host")
-	}
-	request := make([]byte, 0, 26+len(host))
-	request = append(request, 0)
-	request = append(request, id...)
-	request = append(request, 0, 1, byte(port>>8), byte(port), 2, byte(len(host)))
-	request = append(request, host...)
-	return request, nil
-}
-
 func (p Prober) VerifyWS(ctx context.Context, c model.Candidate, options config.Optimization, edge config.Edgetunnel) error {
 	if edge.Host == "" {
 		return errors.New("HOST is required for WS verification")

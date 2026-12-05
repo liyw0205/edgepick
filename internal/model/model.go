@@ -46,9 +46,6 @@ type Result struct {
 }
 
 func (r Result) LatencyMeanMs() float64 {
-	if r.ProxyMeanMs > 0 {
-		return r.ProxyMeanMs
-	}
 	return r.TCPMeanMs
 }
 

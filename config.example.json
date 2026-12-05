@@ -22,7 +22,7 @@
     "topN": 100,
     "perRegionLimit": 10,
     "maxLossPercent": 0,
-    "sortMetric": "proxyMeanMs",
+    "sortMetric": "tcpMeanMs",
     "verifyWsBeforePublish": true,
     "candidateLimitPerFamily": 8192
   },

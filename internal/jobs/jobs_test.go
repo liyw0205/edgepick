@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -89,7 +91,7 @@ func TestTaskSnapshotsConflictsAndFailurePreservation(t *testing.T) {
 	}
 }
 
-func TestBuiltInProxyProbeRequiresConfiguredCredentials(t *testing.T) {
+func TestPublicationRequiresConfiguredCredentials(t *testing.T) {
 	s, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -100,8 +102,67 @@ func TestBuiltInProxyProbeRequiresConfiguredCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	if _, err = m.Start(config.Default(), "official"); err == nil || !strings.Contains(err.Error(), "HOST and UUID") {
+	if _, err = m.Start(config.Default(), "official", true); err == nil || !strings.Contains(err.Error(), "HOST and UUID") {
 		t.Fatalf("missing credentials were not rejected: %v", err)
+	}
+}
+
+func TestBuiltInTraceProbeDoesNotDependOnTunnel(t *testing.T) {
+	for _, configured := range []bool{false, true} {
+		t.Run(fmt.Sprintf("credentials=%v", configured), func(t *testing.T) {
+			var traceRequests, tunnelRequests atomic.Int32
+			fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/cdn-cgi/trace" {
+					tunnelRequests.Add(1)
+					http.Error(w, "tunnel unavailable", http.StatusBadGateway)
+					return
+				}
+				traceRequests.Add(1)
+				if r.Host != "speed.cloudflare.com" {
+					t.Errorf("unexpected trace host: %s", r.Host)
+				}
+				fmt.Fprint(w, "ip=192.0.2.9\ncolo=HKG\n")
+			}))
+			defer fixture.Close()
+			s, err := store.Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			m, err := Open(s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer m.Close()
+			m.Families = func() (bool, bool) { return true, true }
+			c := config.Default()
+			c.Optimization.ActiveProfile = "relay"
+			c.Optimization.Samples = 1
+			c.Sources = []config.Source{{ID: "fixture", Kind: "text", Content: strings.TrimPrefix(fixture.URL, "http://"), Enabled: true}}
+			c.Profiles["relay"] = config.Profile{Family: "ipv4", HTTPPorts: []int{fixture.Listener.Addr().(*net.TCPAddr).Port}, SourceIDs: []string{"fixture"}, RespectDeclaredPorts: true}
+			if configured {
+				c.Edgetunnel = config.Edgetunnel{Host: "worker.example.net", UUID: "12345678-1234-4234-8234-123456789abc", WSPath: "/ws"}
+			}
+			job, err := m.Start(c, "relay")
+			if err != nil {
+				t.Fatalf("trace-only optimization rejected: %v", err)
+			}
+			deadline := time.Now().Add(5 * time.Second)
+			for m.Active() != "" && time.Now().Before(deadline) {
+				time.Sleep(time.Millisecond)
+			}
+			finished, _ := m.Get(job.ID)
+			if finished.State != "succeeded" || finished.ResultCount != 1 {
+				t.Fatalf("working trace discarded due to unavailable tunnel: %+v", finished)
+			}
+			if traceRequests.Load() != 1 || tunnelRequests.Load() != 0 {
+				t.Fatalf("trace=%d tunnel=%d", traceRequests.Load(), tunnelRequests.Load())
+			}
+			snapshot, err := m.Results("relay", "")
+			if err != nil || len(snapshot.Results) != 1 || !snapshot.Results[0].TraceVerified || snapshot.Results[0].ProxyMeanMs != 0 || snapshot.Results[0].TCPMeanMs <= 0 {
+				t.Fatalf("invalid trace snapshot: %+v err=%v", snapshot, err)
+			}
+		})
 	}
 }
 

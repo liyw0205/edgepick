@@ -150,8 +150,12 @@ func hash(t *testing.T, name string) string {
 func mustIP() netip.Addr { return netip.MustParseAddr("192.0.2.1") }
 
 func TestHelperReplacementAndMigrationRollback(t *testing.T) {
-	for _, fail := range []bool{false, true} {
-		t.Run(fmt.Sprint(fail), func(t *testing.T) {
+	for _, tc := range []struct {
+		schema int
+		fail   bool
+	}{{1, false}, {1, true}, {2, false}, {2, true}} {
+		t.Run(fmt.Sprintf("schema=%d/fail=%v", tc.schema, tc.fail), func(t *testing.T) {
+			fail := tc.fail
 			root := t.TempDir()
 			dir := filepath.Join(root, ".cfip")
 			s, err := store.Open(dir)
@@ -165,9 +169,15 @@ func TestHelperReplacementAndMigrationRollback(t *testing.T) {
 			port := listener.Addr().(*net.TCPAddr).Port
 			_ = listener.Close()
 			c := config.Default()
-			c.SchemaVersion = 1
-			c.Optimization.TopN = 50
-			c.Optimization.SortMetric = "tcpMeanMs"
+			c.SchemaVersion = tc.schema
+			if tc.schema == 1 {
+				c.Optimization.TopN = 50
+				c.Optimization.SortMetric = "tcpMeanMs"
+			} else {
+				c.Optimization.TopN = 25
+				c.Optimization.PerRegionLimit = 0
+				c.Optimization.SortMetric = "proxyMeanMs"
+			}
 			c.Server.Bind = "127.0.0.1"
 			c.Server.Port = port
 			c.Edgetunnel.Host = "worker.example.net"
@@ -175,7 +185,9 @@ func TestHelperReplacementAndMigrationRollback(t *testing.T) {
 			legacyData, _ := json.Marshal(c)
 			var legacyConfig map[string]any
 			_ = json.Unmarshal(legacyData, &legacyConfig)
-			delete(legacyConfig["optimization"].(map[string]any), "perRegionLimit")
+			if tc.schema == 1 {
+				delete(legacyConfig["optimization"].(map[string]any), "perRegionLimit")
+			}
 			if err = s.WriteJSON("config.json", legacyConfig); err != nil {
 				t.Fatal(err)
 			}
@@ -269,12 +281,22 @@ func TestHelperReplacementAndMigrationRollback(t *testing.T) {
 				if hash(t, filepath.Join(dir, "config.json")) != identity["config.json"] {
 					t.Fatal("configuration was not restored after failed startup")
 				}
-			} else {
+			} else if tc.schema == 1 {
 				data, readErr := os.ReadFile(filepath.Join(dir, "config.json"))
 				var migrated config.Config
 				if readErr != nil || json.Unmarshal(data, &migrated) != nil || migrated.SchemaVersion != 2 || migrated.Optimization.TopN != 100 || migrated.Optimization.SortMetric != "proxyMeanMs" || migrated.Optimization.PerRegionLimit != 10 {
 					t.Fatalf("legacy configuration was not migrated: %+v err=%v", migrated.Optimization, readErr)
 				}
+			} else if hash(t, filepath.Join(dir, "config.json")) != identity["config.json"] {
+				t.Fatal("retired metric rewrote persisted schema-two configuration during update")
+			}
+			body, err = client.Request("GET", "/api/config", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var effective config.Config
+			if err = json.Unmarshal(body, &effective); err != nil || effective.Optimization.SortMetric != "tcpMeanMs" {
+				t.Fatalf("updated service still uses retired proxy metric: err=%v", err)
 			}
 			if hash(t, filepath.Join(dir, "state/subscriptions.json")) != identity["state/subscriptions.json"] {
 				t.Fatal("subscription keys changed")

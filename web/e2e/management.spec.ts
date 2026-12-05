@@ -4,7 +4,7 @@ const config = {
   schemaVersion: 2, revision: 1,
   server: { bind: '0.0.0.0', port: 19199, publicBaseUrl: '' },
   edgetunnel: { host: 'long-hostname-for-responsive-layout.example.com', wsPath: '/very-long-path?ed=2560&key='+ 'x'.repeat(120), serverName: '' }, uuidConfigured: false,
-  optimization: { activeProfile: 'official', workers: 64, samples: 3, connectTimeoutMs: 2000, probeTimeoutMs: 5000, topN: 100, perRegionLimit: 10, maxLossPercent: 0, sortMetric: 'proxyMeanMs', verifyWsBeforePublish: true, candidateLimitPerFamily: 8192 },
+  optimization: { activeProfile: 'official', workers: 64, samples: 3, connectTimeoutMs: 2000, probeTimeoutMs: 5000, topN: 100, perRegionLimit: 10, maxLossPercent: 0, sortMetric: 'tcpMeanMs', verifyWsBeforePublish: true, candidateLimitPerFamily: 8192 },
   profiles: { official: { family: 'ipv4', httpPorts: [], httpsPorts: [443, 8443], sourceIds: ['official-v4', 'official-v6'], respectDeclaredPorts: true }, relay: { family: 'ipv4', httpPorts: [], httpsPorts: [443, 8443], sourceIds: ['builtin-relay'], respectDeclaredPorts: true } },
   sources: [],
   update: {channel:'auto'},
@@ -21,7 +21,7 @@ test.beforeEach(async ({ page }) => {
     if (path === 'config') return request.method() === 'PATCH' ? json({ config, restartRequired: false }) : json(config)
     if (path === 'jobs') return json({ items: [] })
     if (path === 'overview') return json({ resultCount:0 })
-    if (path.startsWith('results')) return json({ items: [{ip:'2001:db8:1234:5678:abcd:ef12:3456:789a',port:8443,scheme:'https',proxyMeanMs:32.5,tcpMeanMs:20,lossPercent:0,colo:'HKG',region:'中国香港',source:'official',wsVerified:true}], history: [], total: 1 })
+    if (path.startsWith('results')) return json({ items: [{ip:'2001:db8:1234:5678:abcd:ef12:3456:789a',port:8443,scheme:'https',tcpMeanMs:20,ttfbMeanMs:32.5,totalMeanMs:40,lossPercent:0,colo:'HKG',region:'中国香港',source:'official',wsVerified:true}], history: [], total: 1 })
     if (path === 'subscriptions') return json({ items: [{ id: 'official', name: 'EdgePick official', profileIds: ['official'], family: 'dual', scheme: 'all', nodeLimit: 50, revision: 1, nodeCount: 0, currentRevision: '' }] })
     if (path === 'clients') return json({ items: [] })
     if (path === 'sources') return json({ items: [] })
@@ -81,11 +81,19 @@ for (const width of [320, 390, 768, 900, 1024, 1440]) {
         await page.locator('summary').filter({hasText:'延迟测试'}).click()
         await expect(page.getByLabel('并发数')).toBeVisible()
         await expect(page.getByLabel('每地区保留数')).toHaveValue('10')
+        await expect(page.getByLabel('保留 IP 数')).toHaveValue('100')
+        await expect(page.getByLabel('排序指标')).toHaveValue('tcpMeanMs')
+        await expect(page.getByLabel('排序指标').locator('option')).toHaveCount(3)
+        await expect(page.getByText('代理延迟（gstatic 204）',{exact:true})).toHaveCount(0)
+      }
+      if (view === 'results') {
+        await expect(page.getByRole('columnheader',{name:'TCP 延迟',exact:true})).toBeVisible()
+        await expect(page.getByRole('columnheader',{name:'gstatic 204',exact:true})).toHaveCount(0)
       }
       if (view === 'schedules') await expect(page.getByText('暂无计划任务')).toBeVisible()
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
       expect(overflow, `${view} overflows at ${width}px`).toBe(false)
-      if (['subscriptions','update'].includes(view)) {await page.evaluate(()=>window.scrollTo(0,0));await page.screenshot({path:test.info().outputPath(`${view}-${width}.png`),fullPage:true,animations:'disabled'})}
+      if (['results','subscriptions','update'].includes(view)) {await page.evaluate(()=>window.scrollTo(0,0));await page.screenshot({path:test.info().outputPath(`${view}-${width}.png`),fullPage:true,animations:'disabled'})}
     }
   })
 }

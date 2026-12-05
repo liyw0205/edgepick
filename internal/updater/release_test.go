@@ -88,7 +88,7 @@ func TestReleaseDownloadAndChecksum(t *testing.T) {
 }
 
 func TestUnsafePackagesRejected(t *testing.T) {
-	for _, entry := range []string{"../outside", "/absolute", "bin\\evil", "docs/plan.md", ".cfip/config.json", ".env", "bin/edgepick", "a/../b"} {
+	for _, entry := range []string{"../outside", "/absolute", "bin\\evil", "doc/plan.md", "docs/plan.md", ".cfip/config.json", ".env", "bin/edgepick", "a/../b"} {
 		t.Run(entry, func(t *testing.T) {
 			root := t.TempDir()
 			archive := filepath.Join(root, "input.zip")

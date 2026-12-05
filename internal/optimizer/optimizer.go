@@ -76,8 +76,6 @@ send:
 }
 func Metric(r model.Result, name string) float64 {
 	switch name {
-	case "proxyMeanMs":
-		return r.LatencyMeanMs()
 	case "ttfbMeanMs":
 		return r.TTFBMeanMs
 	case "totalMeanMs":

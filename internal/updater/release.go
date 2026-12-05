@@ -317,7 +317,7 @@ func Extract(archive, dir, target, tag string) (string, error) {
 			return "", errors.New("unsafe release entry")
 		}
 		seen[name] = true
-		if strings.HasPrefix(name, "docs/") || name == "docs" || strings.Contains(name, ".cfip") || strings.HasPrefix(name, ".env") {
+		if strings.HasPrefix(name, "doc/") || name == "doc" || strings.HasPrefix(name, "docs/") || name == "docs" || strings.Contains(name, ".cfip") || strings.HasPrefix(name, ".env") {
 			return "", errors.New("release contains private files")
 		}
 		total += file.UncompressedSize64
