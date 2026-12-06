@@ -285,9 +285,12 @@ for (const width of [320,390,1440]) {
     await editor.getByLabel('节点名格式',{exact:true}).fill('{region}#{ip}#{latency}')
     await expect(editor.locator('output')).toHaveText('中国香港#192.0.2.1#12.34ms')
     await editor.getByRole('button',{name:'保存配置'}).click();await expect(editor).toHaveCount(0)
+    // Compare idle layouts, not the shorter labels shown while save/load is pending.
+    await expect(page.getByRole('button',{name:'获取链接',exact:true})).toBeEnabled()
     const initialHeight=await page.evaluate(()=>document.documentElement.scrollHeight)
     await page.getByRole('button',{name:'获取链接',exact:true}).click()
     const links=page.getByRole('dialog',{name:'订阅地址',exact:true});await expect(links).toBeVisible()
+    await expect(page.locator('.content button').filter({hasText:/^获取链接$/})).toBeEnabled()
     expect(await page.evaluate(()=>document.documentElement.scrollHeight)).toBe(initialHeight)
     await expect(links.getByLabel('V2Ray Base64 链接')).toHaveValue(/\/v2ray\?token=/)
     await links.getByTitle('自动识别 /sub 二维码').click()

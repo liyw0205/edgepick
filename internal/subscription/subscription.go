@@ -273,7 +273,7 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (Sub
 	m.active.Store(true)
 	defer m.active.Store(false)
 	if m.Blocked != nil && m.Blocked() {
-		return Subscription{}, errors.New("software update is running")
+		return Subscription{}, errors.New("software update or configuration restore is running")
 	}
 	m.mu.Lock()
 	var s Subscription

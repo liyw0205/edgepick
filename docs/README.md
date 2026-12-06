@@ -2,7 +2,7 @@
 
 Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
-当前为 **v0.1.0-rc.12 候选版本**。发行包和校验文件由版本标签工作流打包发布，见 [发行版下载](https://github.com/liyw0205/edgepick/releases)。安装候选版需明确指定版本。
+当前为 **v0.1.0-rc.13 候选版本**。发行包和校验文件由版本标签工作流打包发布，见 [发行版下载](https://github.com/liyw0205/edgepick/releases)。安装候选版需明确指定版本。
 
 - Go 单文件程序，内嵌适配手机和电脑的网页管理界面，同时提供彩色终端菜单。
 - 默认端口 **19199**，可配置；Linux 数据按系统/用户环境保存，不跟随工作目录或二进制位置。其他平台暂保留工作目录的 `.cfip/`。
@@ -10,6 +10,7 @@ Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 - 并发验证 Cloudflare trace 和地区，默认按平均 TCP 延迟优选；默认保存前 100，每地区最多 10。
 - VLESS + WebSocket 订阅，支持 V2Ray、Mihomo/Clash Meta、sing-box；`/sub` 自动选择格式。
 - 首次设置管理令牌（Token），订阅使用独立密钥；支持客户端导入和复制链接。
+- 网页与终端配置备份管理，支持创建、下载、上传、恢复和删除，最多保存 5 个。
 - Linux、Android/Termux、Windows 和 macOS 独立发行包；菜单、命令行和网页共用校验/回滚更新器。
 
 ## 安装
@@ -22,7 +23,7 @@ Linux 以 root 执行时默认安装到 `/usr/local/bin`，数据保存到 `/var
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.sh -o edgepick-install.sh
-sh edgepick-install.sh --version v0.1.0-rc.12 --start
+sh edgepick-install.sh --version v0.1.0-rc.13 --start
 edgepick --version
 ```
 
@@ -30,7 +31,7 @@ edgepick --version
 
 ```powershell
 Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.ps1 -OutFile edgepick-install.ps1
-./edgepick-install.ps1 -Version v0.1.0-rc.12 -Start
+./edgepick-install.ps1 -Version v0.1.0-rc.13 -Start
 edgepick.exe --version
 ```
 
@@ -69,7 +70,7 @@ edgepick start
 ./bin/edgepick update check
 ./bin/edgepick update sources
 ./bin/edgepick update test --source gh-proxy
-./bin/edgepick update install --version v0.1.0-rc.12 --source gh-proxy
+./bin/edgepick update install --version v0.1.0-rc.13 --source gh-proxy
 ./bin/edgepick stop
 ```
 
@@ -92,6 +93,30 @@ IP 结果的中文地区来自 Cloudflare trace 数据中心代码映射，不�
 节点的 TLS 服务器名称（SNI）默认取 edgetunnel HOST。连接优选 IP 时，客户端用该域名进行 TLS 握手并验证证书。需要单独指定域名时，可展开设置页的“高级 TLS 设置”。
 
 `/sub?token=订阅密钥` 根据客户端标识（User-Agent）自动选择格式，也可通过 `format=clash|singbox|v2ray|vless` 明确指定格式。普通旧版 Clash 不支持 VLESS，请使用 Mihomo/Clash Meta。所有格式在本机生成，不调用第三方订阅转换服务。
+
+## 配置备份
+
+从 rc.13 起提供配置备份。网页“备份管理”可创建并下载 ZIP、仅上传 ZIP、上传并恢复，或选择服务器列表中已有备份恢复。每个备份支持下载、恢复和删除，列表展示备份时间、大小、程序版本、订阅及计划数量。手机和电脑通过文件选择器上传本地压缩包；文件保存在当前数据目录的 `backups/`，Linux root 对应 `/var/lib/edgepick/backups/`。
+
+最多保存 **5 个**备份。满额后拒绝创建和上传，请先删除旧备份；不会自动清理用户备份。备份包含主配置（HOST、UUID、来源与优选设置）、订阅设置及其密钥、定时计划，不包含管理 Token、会话、控制密钥、systemd 自启、优选结果、已发布节点和日志。压缩包包含敏感配置，不要公开分享或提交到 Git。
+
+恢复需要确认，会替换上述配置和订阅密钥，保留当前登录、自启及已保存 IP；失败时回滚，进程中断后会在下次启动时处理恢复日志。优选、订阅生成或更新正在运行时拒绝恢复。定时计划会重算下一次执行时间，不补跑备份中的旧计划；修改的监听地址在手动重启后生效。恢复后请从已保存 IP 重新生成订阅，旧发布文件不会被删除，但不会当作备份生成的节点继续发布。
+
+只接受 EdgePick 创建的 ZIP，单次上传上限 **8 MiB**，展开配置上限 **16 MiB**。程序不将上传文件解压到磁盘，会验证压缩数据、配置格式和内容，拒绝路径穿越、符号链接、额外文件和损坏压缩包。
+
+终端菜单第 15 项和命令行共用相同管理接口：
+
+```sh
+edgepick backup list
+edgepick backup create --output edgepick-backup.zip
+edgepick backup upload edgepick-backup.zip
+edgepick backup upload edgepick-backup.zip --restore --yes
+edgepick backup download 备份ID --output another-backup.zip
+edgepick backup restore 备份ID --yes
+edgepick backup delete 备份ID --yes
+```
+
+命令行恢复和删除需要 `--yes`；下载写入新的 `0600` 文件，拒绝覆盖已有文件。自定义数据目录时照常添加 `--data-dir PATH`。`backup create` 不指定 `--output` 时只在服务器保存。
 
 ## 更新与卸载
 

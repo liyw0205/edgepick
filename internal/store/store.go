@@ -109,6 +109,36 @@ func (s *Store) ReadJSON(name string, dst any) error {
 	return nil
 }
 
+func (s *Store) Read(name string, limit int64) ([]byte, error) {
+	if err := s.checkPath(name, true); err != nil {
+		return nil, err
+	}
+	f, err := os.Open(s.Path(name))
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, errors.New("storage entry must be a regular file")
+	}
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err == nil && int64(len(b)) > limit {
+		err = errors.New("stored file exceeds size limit")
+	}
+	return b, err
+}
+
+func (s *Store) Remove(name string) error {
+	if err := s.checkPath(name, true); err != nil {
+		return err
+	}
+	if err := os.Remove(s.Path(name)); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(s.Path(name)))
+}
+
 func (s *Store) WriteJSON(name string, value any) error {
 	data, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {

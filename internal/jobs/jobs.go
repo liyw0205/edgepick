@@ -123,7 +123,7 @@ func (m *Manager) StartKey(c config.Config, profile string, publish bool, key st
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.Blocked != nil && m.Blocked() {
-		return Job{}, errors.New("software update is running")
+		return Job{}, errors.New("software update or configuration restore is running")
 	}
 	if key != "" {
 		for _, j := range m.jobs {

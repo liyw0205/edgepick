@@ -206,8 +206,8 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		s.writeMu.Lock()
 		defer s.writeMu.Unlock()
 	}
-	if r.Method != "GET" && r.Method != "HEAD" && r.URL.Path != "/api/control/shutdown" && s.App.Updater.Busy() {
-		fail(w, 409, "updating", "software update is running; wait for the service to reconnect")
+	if r.Method != "GET" && r.Method != "HEAD" && r.URL.Path != "/api/control/shutdown" && s.App.Maintenance() {
+		fail(w, 409, "maintenance", "software update or configuration restore is running; wait for the service to reconnect")
 		return
 	}
 	if s.updateAPI(w, r) {
@@ -223,6 +223,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.taskAPI(w, r) {
+		return
+	}
+	if s.backupAPI(w, r) {
 		return
 	}
 	switch {
@@ -290,7 +293,7 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := strings.TrimPrefix(r.URL.Path, "/")
-	if path == "" || path == "overview" || path == "setup" || path == "login" || path == "results" || path == "settings" || path == "optimize" || path == "sources" || path == "subscriptions" || path == "schedules" || path == "account" || path == "update" {
+	if path == "" || path == "overview" || path == "setup" || path == "login" || path == "results" || path == "settings" || path == "optimize" || path == "sources" || path == "subscriptions" || path == "schedules" || path == "account" || path == "update" || path == "backups" {
 		path = "index.html"
 	}
 	data, err := fs.ReadFile(s.Assets, path)

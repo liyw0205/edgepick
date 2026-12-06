@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { Activity, ArrowRight, CalendarClock, Database, Eye, EyeOff, Globe, KeyRound, LayoutDashboard, Link, LogOut, Menu, RefreshCw, Save, Settings, ShieldCheck, X, Zap } from '@lucide/vue'
+import { Activity, Archive, ArrowRight, CalendarClock, Database, Eye, EyeOff, Globe, KeyRound, LayoutDashboard, Link, LogOut, Menu, RefreshCw, Save, Settings, ShieldCheck, X, Zap } from '@lucide/vue'
 import { api, setCSRF } from './api'
 import { notify, reportError, dismissToast } from './feedback'
 import ToastHost from './components/ToastHost.vue'
@@ -11,6 +11,7 @@ import Subscriptions from './components/Subscriptions.vue'
 import Schedules from './components/Schedules.vue'
 import Update from './components/Update.vue'
 import ServiceSettings from './components/ServiceSettings.vue'
+import Backups from './components/Backups.vue'
 
 const state = ref<'loading'|'setup'|'login'|'ready'>('loading')
 const page = ref('overview')
@@ -30,6 +31,7 @@ let events:EventSource|undefined
 const jobRevision=computed(()=>JSON.stringify(jobs.value.map(j=>[j.id,j.state])))
 const nav = [ { id:'overview', name:'概览', icon:LayoutDashboard },{id:'optimize',name:'优选任务',icon:Zap},{id:'results',name:'IP 结果',icon:Database},{id:'sources',name:'来源管理',icon:Globe},{id:'subscriptions',name:'订阅管理',icon:Link},{id:'schedules',name:'定时任务',icon:CalendarClock}, { id:'settings', name:'设置', icon:Settings }, { id:'account', name:'管理认证', icon:ShieldCheck } ]
 nav.push({id:'update',name:'程序更新',icon:RefreshCw})
+nav.push({id:'backups',name:'备份管理',icon:Archive})
 const title = computed(() => nav.find(n=>n.id===page.value)?.name || '概览')
 function restorePage(){const path=location.pathname.slice(1);if(nav.some(item=>item.id===path))page.value=path}
 watch(page,value=>{if(state.value==='ready'&&location.pathname!=='/'+value){const url=new URL(location.href);url.pathname='/'+value;history.pushState(null,'',url)}})
@@ -39,6 +41,7 @@ async function action(fn:()=>Promise<void>) {
   try { await fn() } catch(e) { reportError(e) } finally {busy.value=false}
 }
 async function refresh() { const [s,c,j]=await Promise.all([api('status'),api('config'),api('jobs')]);status.value=s;config.value=c;jobs.value=j.items }
+async function restored(){uuid.value='';clearUUID.value=false;await action(refresh)}
 async function refreshOverview(){try{overview.value=await api('overview')}catch(e){reportError(e)}}
 watch([state,jobRevision,page],()=>{if(state.value==='ready'&&page.value==='overview')refreshOverview()})
 watch(state,value=>{events?.close();if(value==='ready'){events=new EventSource('/api/events');events.addEventListener('snapshot',e=>{jobs.value=JSON.parse((e as MessageEvent).data).jobs})}})
@@ -111,6 +114,7 @@ onMounted(()=>{restorePage();window.addEventListener('popstate',restorePage);ini
         <Sources v-if="page==='sources'&&config" :config="config" @updated="config=$event"/>
         <Subscriptions v-if="page==='subscriptions'"/>
         <Schedules v-if="page==='schedules'"/>
+        <Backups v-if="page==='backups'&&config" :config="config" @restored="restored"/>
         <Update v-if="page==='update'&&config" :config="config" :current-version="status.version" @updated="config=$event"/>
         <form v-if="page==='settings'&&config" @submit.prevent="saveConfig">
           <section class="section"><h2>edgetunnel</h2><div class="form-grid"><label>HOST<input v-model="config.edgetunnel.host" placeholder="worker.example.com" spellcheck="false"/></label><label>UUID<span class="input-action"><input v-model="uuid" type="password" :placeholder="config.uuidConfigured?'已配置，留空保留':'尚未配置'" autocomplete="new-password"/><KeyRound :size="18"/></span></label><label>WebSocket 路径<input v-model="config.edgetunnel.wsPath" spellcheck="false"/></label></div><label class="check"><input v-model="clearUUID" type="checkbox"/>清除已保存的 UUID</label>

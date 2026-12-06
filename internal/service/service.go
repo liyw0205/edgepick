@@ -69,13 +69,21 @@ func (c *Client) Request(method, path string, body any) ([]byte, error) {
 		}
 		payload = bytes.NewReader(data)
 	}
+	contentType := ""
+	if body != nil {
+		contentType = "application/json"
+	}
+	return c.RequestReader(method, path, payload, contentType)
+}
+
+func (c *Client) RequestReader(method, path string, payload io.Reader, contentType string) ([]byte, error) {
 	req, err := http.NewRequest(method, "http://"+c.Instance.Address+path, payload)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("X-EdgePick-Control", c.key)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
 	}
 	client := *c.http
 	if strings.HasSuffix(path, "/generate") || strings.HasSuffix(path, "/refresh") || strings.HasPrefix(path, "/api/update?") {
@@ -83,6 +91,9 @@ func (c *Client) Request(method, path string, body any) ([]byte, error) {
 	}
 	if path == "/api/update/sources/test" {
 		client.Timeout = 12 * time.Second
+	}
+	if strings.HasPrefix(path, "/api/backups") {
+		client.Timeout = 30 * time.Second
 	}
 	resp, err := client.Do(req)
 	if err != nil {

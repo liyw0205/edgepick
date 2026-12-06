@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -148,8 +147,8 @@ func (m *Manager) RunNow(id string) (jobs.Job, error) {
 	return m.StartJob(m.Config(), item.ProfileID, item.Publish, "")
 }
 func (m *Manager) Save(s Schedule, create bool) (Schedule, error) {
-	if !regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`).MatchString(s.ID) || len(s.Name) < 1 || len(s.Name) > 128 || strings.ContainsAny(s.Name, "\r\n\x00") || (s.ProfileID != "official" && s.ProfileID != "relay") {
-		return s, errors.New("invalid schedule ID, name or profile")
+	if err := validateSettings(s, m.Now()); err != nil {
+		return s, err
 	}
 	next, err := Next(s, m.Now())
 	if err != nil {

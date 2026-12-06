@@ -20,6 +20,34 @@ import (
 	"github.com/liyw0205/edgepick/internal/model"
 )
 
+func TestManagementPageRoutes(t *testing.T) {
+	a, err := app.Open(t.TempDir(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	index := "<html>EdgePick management</html>"
+	s := New(a, fstest.MapFS{"index.html": {Data: []byte(index)}})
+	for _, path := range []string{"/", "/overview", "/setup", "/login", "/results", "/settings", "/optimize", "/sources", "/subscriptions", "/schedules", "/account", "/update", "/backups"} {
+		t.Run(path, func(t *testing.T) {
+			for _, method := range []string{http.MethodGet, http.MethodHead} {
+				w := httptest.NewRecorder()
+				s.ServeHTTP(w, httptest.NewRequest(method, path, nil))
+				if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || method == http.MethodGet && w.Body.String() != index {
+					t.Fatalf("%s %s: status=%d cache=%q body=%q", method, path, w.Code, w.Header().Get("Cache-Control"), w.Body.String())
+				}
+			}
+		})
+	}
+	for _, path := range []string{"/unknown", "/backups/settings.json", "/.cfip/config.json"} {
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("unknown or private path %s: %d", path, w.Code)
+		}
+	}
+}
+
 func TestAuthenticationAndConfigurationFlow(t *testing.T) {
 	a, err := app.Open(t.TempDir(), "test")
 	if err != nil {

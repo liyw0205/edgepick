@@ -168,3 +168,18 @@ body:has(dialog[open]) { overflow: hidden; }
 @media (max-width: 360px) {
   .filterbar label { flex-basis: 100%; }
 }
+.backup-heading { display: flex; align-items: center; gap: 12px; }
+.backup-heading h2 { margin: 0; }
+.backup-capacity { font-size: 14px; color: var(--muted); white-space: nowrap; }
+.backup-tools, .backup-actions { flex-wrap: wrap; gap: 8px; }
+.backup-list { margin: 0; padding: 0; list-style: none; }
+.backup-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 20px 0; border-bottom: 1px solid var(--line); }
+.backup-row:last-child { border-bottom: 0; }
+.backup-info { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.backup-info strong { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.backup-info small, .backup-info span { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.backup-actions { flex-shrink: 0; }
+@media (max-width: 599px) {
+  .backup-row { align-items: stretch; flex-direction: column; }
+  .backup-actions { justify-content: flex-end; }
+}

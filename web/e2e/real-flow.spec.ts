@@ -2,8 +2,9 @@ import { expect, test } from '@playwright/test'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
+import { readFile } from 'node:fs/promises'
 
-test('real backend: setup, both optimizations, subscriptions and schedules', async ({ page, request }, testInfo) => {
+test('real backend: setup, optimizations, subscriptions, schedules and backup recovery', async ({ page, request }, testInfo) => {
   test.setTimeout(120_000)
   let child: ChildProcess | undefined
   try {
@@ -104,6 +105,69 @@ test('real backend: setup, both optimizations, subscriptions and schedules', asy
     await expect(page.getByRole('heading',{name:'每日优选测试'})).toBeVisible()
     await page.getByRole('switch',{name:'启用 每日优选测试'}).uncheck()
     await expect(page.getByText('已暂停',{exact:true})).toBeVisible()
+    await navigate('备份管理')
+    await expect(page.getByText('暂无配置备份')).toBeVisible()
+    const refreshedBackupPage = await page.reload()
+    expect(refreshedBackupPage?.status()).toBe(200)
+    await expect(page.locator('.page-heading h1')).toHaveText('备份管理')
+    await expect(page.getByText('暂无配置备份')).toBeVisible()
+    const downloadEvent = page.waitForEvent('download')
+    await page.getByRole('button',{name:'创建并下载'}).click()
+    const backupDownload = await downloadEvent
+    expect(backupDownload.suggestedFilename()).toMatch(/^edgepick-.+\.zip$/)
+    const archive = await readFile((await backupDownload.path())!)
+    expect(archive.subarray(0,2).toString()).toBe('PK')
+    await expect(page.locator('.backup-row')).toHaveCount(1)
+    const beforeBackupRestore = await (await page.request.get(fixture.url+'/api/config')).json()
+    const csrf = (await (await page.request.get(fixture.url+'/api/auth/session')).json()).csrf
+    expect((await page.request.post(fixture.url+'/api/subscriptions/official/rotate-key',{headers:{'X-CSRF-Token':csrf}})).status()).toBe(200)
+    expect((await page.request.get(links.v2ray)).status()).toBe(401)
+    await navigate('设置')
+    await page.getByLabel('HOST',{exact:true}).fill('changed.example.com')
+    await page.getByRole('button',{name:'保存配置',exact:true}).click()
+    await expect(page.getByRole('status')).toContainText('配置已保存')
+    await navigate('备份管理')
+    await page.getByRole('button',{name:'上传压缩包',exact:true}).click()
+    await page.getByLabel('备份压缩包').setInputFiles({name:'backup.zip',mimeType:'application/zip',buffer:archive})
+    await page.getByRole('button',{name:'上传并恢复'}).click()
+    const restoreDialog = page.getByRole('dialog',{name:'恢复配置备份'})
+    await expect(restoreDialog).toBeVisible()
+    await expect(restoreDialog).toContainText('管理 Token')
+    await page.getByRole('button',{name:'确认恢复',exact:true}).click()
+    await expect(restoreDialog).toHaveCount(0)
+    await expect(page.getByRole('status')).toContainText('配置已恢复')
+    const afterBackupRestore = await (await page.request.get(fixture.url+'/api/config')).json()
+    expect(afterBackupRestore.edgetunnel).toEqual(beforeBackupRestore.edgetunnel)
+    expect(afterBackupRestore.revision).toBeGreaterThan(beforeBackupRestore.revision)
+    expect((await page.request.get(links.v2ray)).status()).toBe(503)
+    expect((await(await page.request.get(fixture.url+'/api/results?profile=relay')).json()).items).toHaveLength(2)
+    const restoredSchedules = (await(await page.request.get(fixture.url+'/api/schedules')).json()).items
+    expect(restoredSchedules).toHaveLength(1)
+    expect(restoredSchedules[0].enabled).toBe(false)
+    expect(restoredSchedules[0].lastJob).toBeFalsy()
+    await navigate('订阅管理')
+    await page.getByRole('button',{name:'从已保存 IP 生成',exact:true}).click()
+    await expect.poll(async()=> (await page.request.get(links.v2ray)).status()).toBe(200)
+    const regenerated = Buffer.from(await(await page.request.get(links.v2ray)).text(),'base64').toString()
+    expect(regenerated).toContain('host=example.com')
+    expect(regenerated).toContain('12345678-1234-4234-8234-123456789abc')
+    await navigate('备份管理')
+    for (let i=0; i<3; i++) {
+      const download = page.waitForEvent('download')
+      await page.getByRole('button',{name:'创建并下载'}).click()
+      await download
+      await expect(page.locator('.backup-row')).toHaveCount(i+3)
+    }
+    await expect(page.getByRole('button',{name:'创建并下载'})).toBeDisabled()
+    await expect(page.getByRole('button',{name:'上传压缩包',exact:true})).toBeDisabled()
+    await page.locator('.backup-row').first().getByTitle(/^删除 /).click()
+    await page.getByRole('button',{name:'取消',exact:true}).click()
+    await expect(page.locator('.backup-row')).toHaveCount(5)
+    await page.locator('.backup-row').first().getByTitle(/^删除 /).click()
+    await page.getByRole('button',{name:'确认删除'}).click()
+    await expect(page.locator('.backup-row')).toHaveCount(4)
+    await expect(page.getByRole('button',{name:'创建并下载'})).toBeEnabled()
+    await page.screenshot({path:testInfo.outputPath('backups-real.png'),fullPage:true,animations:'disabled'})
     await navigate('程序更新')
     await page.getByRole('button',{name:'检查更新'}).click()
     await expect(page.getByText('此版本没有当前平台的完整发行包')).toBeVisible()

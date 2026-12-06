@@ -9,10 +9,12 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"context"
 	"github.com/liyw0205/edgepick/internal/auth"
+	"github.com/liyw0205/edgepick/internal/backup"
 	"github.com/liyw0205/edgepick/internal/config"
 	"github.com/liyw0205/edgepick/internal/jobs"
 	"github.com/liyw0205/edgepick/internal/scheduler"
@@ -31,6 +33,9 @@ type App struct {
 	Subscriptions   *subscription.Manager
 	Scheduler       *scheduler.Manager
 	Updater         *updater.Manager
+	Backups         *backup.Manager
+	restoreMu       sync.Mutex
+	restoring       atomic.Bool
 	config          config.Config
 	ControlKey      string
 	InstanceID      string
@@ -60,6 +65,9 @@ func open(dir, version string, runScheduler bool, target ...string) (*App, error
 			_ = s.Close()
 		}
 	}()
+	if err := backup.Recover(s); err != nil {
+		return nil, err
+	}
 	c, err := config.Load(s)
 	if err != nil {
 		return nil, err
@@ -86,6 +94,7 @@ func open(dir, version string, runScheduler bool, target ...string) (*App, error
 	}
 	a := &App{Store: s, Auth: authManager, Jobs: jobManager, config: c, ControlKey: key, InstanceID: store.Secret(), Version: version, StartedAt: time.Now(), Shutdown: make(chan struct{})}
 	a.ListeningServer = c.Server
+	a.Backups = backup.New(s)
 	targetName := ""
 	if len(target) > 0 {
 		targetName = target[0]
@@ -96,15 +105,15 @@ func open(dir, version string, runScheduler bool, target ...string) (*App, error
 		return nil, err
 	}
 	a.Updater.Shutdown = a.RequestShutdown
-	a.Jobs.Blocked = a.Updater.Busy
+	a.Jobs.Blocked = a.Maintenance
 	a.Subscriptions, err = subscription.Open(s, a.Jobs.Results)
 	if err != nil {
 		a.Jobs.Close()
 		return nil, err
 	}
-	a.Subscriptions.Blocked = a.Updater.Busy
+	a.Subscriptions.Blocked = a.Maintenance
 	a.Updater.Begin = func() error {
-		if a.Jobs.Active() != "" || a.Subscriptions.Busy() {
+		if a.restoring.Load() || a.Jobs.Active() != "" || a.Subscriptions.Busy() {
 			return errors.New("wait for optimization and subscription generation to finish before updating")
 		}
 		return nil
@@ -127,7 +136,7 @@ func open(dir, version string, runScheduler bool, target ...string) (*App, error
 		a.Jobs.Close()
 		return nil, err
 	}
-	a.Scheduler.Paused = a.Updater.Busy
+	a.Scheduler.Paused = a.Maintenance
 	if runScheduler {
 		a.Scheduler.Run()
 	}
@@ -190,7 +199,7 @@ func merge(target, patch map[string]any) {
 func (a *App) PatchConfig(patch map[string]any) (config.Config, bool, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.Updater.Busy() {
+	if a.Maintenance() {
 		return config.Config{}, false, errors.New("configuration is locked during software update")
 	}
 	rawRevision, ok := patch["revision"].(float64)

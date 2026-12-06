@@ -13,4 +13,6 @@ func replace(from, to string) error {
 	}
 	return windows.MoveFileEx(f, t, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
 }
+
+// Windows replacements already request durability with MOVEFILE_WRITE_THROUGH.
 func syncDir(string) error { return nil }
