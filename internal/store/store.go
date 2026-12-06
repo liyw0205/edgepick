@@ -139,6 +139,45 @@ func (s *Store) Remove(name string) error {
 	return syncDir(filepath.Dir(s.Path(name)))
 }
 
+func (s *Store) RemoveTree(name string) error {
+	if err := s.checkPath(name, true); err != nil {
+		return err
+	}
+	root := s.Path(name)
+	info, err := os.Lstat(root)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("storage entry must be a real directory")
+	}
+	err = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			return errors.New("symbolic link in storage tree")
+		}
+		if !entry.IsDir() {
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			if !info.Mode().IsRegular() {
+				return errors.New("unsupported file in storage tree")
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if err := os.RemoveAll(root); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(root))
+}
+
 func (s *Store) WriteJSON(name string, value any) error {
 	data, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {

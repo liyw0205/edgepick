@@ -28,6 +28,9 @@ type State struct {
 	ChangedAt       time.Time  `json:"changedAt"`
 	FinishedAt      *time.Time `json:"finishedAt,omitempty"`
 }
+
+func (s State) Busy() bool { return busyPhase(s.Phase) }
+
 type Info struct {
 	Current     string    `json:"current"`
 	Latest      string    `json:"latest"`

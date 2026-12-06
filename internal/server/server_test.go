@@ -28,7 +28,7 @@ func TestManagementPageRoutes(t *testing.T) {
 	defer a.Close()
 	index := "<html>EdgePick management</html>"
 	s := New(a, fstest.MapFS{"index.html": {Data: []byte(index)}})
-	for _, path := range []string{"/", "/overview", "/setup", "/login", "/results", "/settings", "/optimize", "/sources", "/subscriptions", "/schedules", "/account", "/update", "/backups"} {
+	for _, path := range []string{"/", "/overview", "/setup", "/login", "/results", "/settings", "/optimize", "/sources", "/subscriptions", "/schedules", "/account", "/update", "/backups", "/storage"} {
 		t.Run(path, func(t *testing.T) {
 			for _, method := range []string{http.MethodGet, http.MethodHead} {
 				w := httptest.NewRecorder()

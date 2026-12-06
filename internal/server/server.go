@@ -18,6 +18,7 @@ import (
 	"github.com/liyw0205/edgepick/internal/app"
 	"github.com/liyw0205/edgepick/internal/auth"
 	"github.com/liyw0205/edgepick/internal/autostart"
+	"github.com/liyw0205/edgepick/internal/retention"
 )
 
 type Server struct {
@@ -26,10 +27,11 @@ type Server struct {
 	handler   http.Handler
 	writeMu   sync.Mutex
 	autostart startupManager
+	history   *retention.Manager
 }
 
 func New(a *app.App, assets fs.FS) *Server {
-	s := &Server{App: a, Assets: assets, autostart: autostart.New()}
+	s := &Server{App: a, Assets: assets, autostart: autostart.New(), history: retention.New(a.Store, a.Jobs, a.Subscriptions, a.Updater)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, map[string]any{"ok": true}) })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, map[string]any{"ready": true}) })
@@ -228,6 +230,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	if s.backupAPI(w, r) {
 		return
 	}
+	if s.storageAPI(w, r) {
+		return
+	}
 	switch {
 	case r.URL.Path == "/api/auth/session" && r.Method == "GET":
 		session, _ := s.App.Auth.Check(sessionKey(r))
@@ -293,7 +298,7 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := strings.TrimPrefix(r.URL.Path, "/")
-	if path == "" || path == "overview" || path == "setup" || path == "login" || path == "results" || path == "settings" || path == "optimize" || path == "sources" || path == "subscriptions" || path == "schedules" || path == "account" || path == "update" || path == "backups" {
+	if path == "" || path == "overview" || path == "setup" || path == "login" || path == "results" || path == "settings" || path == "optimize" || path == "sources" || path == "subscriptions" || path == "schedules" || path == "account" || path == "update" || path == "backups" || path == "storage" {
 		path = "index.html"
 	}
 	data, err := fs.ReadFile(s.Assets, path)
