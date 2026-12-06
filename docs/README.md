@@ -2,7 +2,7 @@
 
 Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
-当前为 **v0.1.0-rc.13 候选版本**。发行包和校验文件由版本标签工作流打包发布，见 [发行版下载](https://github.com/liyw0205/edgepick/releases)。安装候选版需明确指定版本。
+当前为 **v0.1.0-rc.14 候选版本**。发行包和校验文件由版本标签工作流打包发布，见 [发行版下载](https://github.com/liyw0205/edgepick/releases)。安装候选版需明确指定版本。
 
 - Go 单文件程序，内嵌适配手机和电脑的网页管理界面，同时提供彩色终端菜单。
 - 默认端口 **19199**，可配置；Linux 数据按系统/用户环境保存，不跟随工作目录或二进制位置。其他平台暂保留工作目录的 `.cfip/`。
@@ -23,7 +23,7 @@ Linux 以 root 执行时默认安装到 `/usr/local/bin`，数据保存到 `/var
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.sh -o edgepick-install.sh
-sh edgepick-install.sh --version v0.1.0-rc.13 --start
+sh edgepick-install.sh --version v0.1.0-rc.14 --start
 edgepick --version
 ```
 
@@ -31,7 +31,7 @@ edgepick --version
 
 ```powershell
 Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.ps1 -OutFile edgepick-install.ps1
-./edgepick-install.ps1 -Version v0.1.0-rc.13 -Start
+./edgepick-install.ps1 -Version v0.1.0-rc.14 -Start
 edgepick.exe --version
 ```
 
@@ -70,7 +70,7 @@ edgepick start
 ./bin/edgepick update check
 ./bin/edgepick update sources
 ./bin/edgepick update test --source gh-proxy
-./bin/edgepick update install --version v0.1.0-rc.13 --source gh-proxy
+./bin/edgepick update install --version v0.1.0-rc.14 --source gh-proxy
 ./bin/edgepick stop
 ```
 
@@ -82,7 +82,7 @@ edgepick start
 
 终端菜单“13 优选保留设置”可修改，或使用 `./bin/edgepick config set optimization.perRegionLimit 5`；恢复不限制使用 `./bin/edgepick config set optimization.perRegionLimit 0`。
 
-“程序更新”提供版本列表、更新日志和“下载源”窗口。版本信息始终通过 GitHub 直连获取，加速源仅用于发行包及 SHA-256 校验文件的下载。下载前可临时选择内置源，不保存加速源配置；默认 GitHub 直连。批量测速只发出 HEAD 请求测响应延迟，不下载或解析文件，每个源最多 10000ms，最多三个并发。旧配置中的下载源不再生效。更新通道仍保存在 `.cfip/config.json`，终端可用 `config set update.channel prerelease` 修改。
+“程序更新”提供版本列表、更新日志和“下载源”窗口。版本信息始终通过 GitHub 直连获取，加速源仅用于发行包及 SHA-256 校验文件的下载。不保存服务端加速源配置，但网页会记忆当前浏览器的选择；首次默认 GitHub 直连。批量测速只发出 HEAD 请求测响应延迟，不下载或解析文件，每个源最多 10000ms，最多三个并发。旧配置中的下载源不再生效。更新通道仍保存在 `.cfip/config.json`，终端可用 `config set update.channel prerelease` 修改。
 
 网页版按当前页面的协议、IP 或域名及端口生成订阅链接，复制、二维码和客户端导入使用同一地址。普通 HTTP 页面或剪贴板权限被拒时会尝试兼容复制，仍不允许时打开并选中链接，不显示虚假的复制成功。终端默认使用本机服务地址，也可以用 `--base-url` 指定其他设备能访问的地址。
 
@@ -128,6 +128,8 @@ sh edgepick-update.sh --source direct
 ```
 
 可加 `--version TAG` 指定目标版本、`--source gh-proxy` 临时使用下载加速源；参数顺序不限。版本信息仍通过 GitHub 直连获取。更新成功后保留原二进制的访问权限，不将系统安装的 `755` 权限改为 `700`。
+
+前端“程序更新”显示发行包的实际已下载大小和进度；无法获取总大小时显示不确定进度。下载源选择保存在当前浏览器，下次打开或刷新仍沿用，仅影响发行包下载，版本信息和日志仍直连 GitHub。进入重启阶段后最多轮询 10 秒，确认更新任务成功且新版本服务上线即刷新页面；失败或回滚显示原因，超时后可点击“重试连接”。
 
 Windows PowerShell：
 

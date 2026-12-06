@@ -186,7 +186,21 @@ func (s Source) List(ctx context.Context) ([]Release, error) {
 	sort.SliceStable(out, func(i, j int) bool { return semver.Compare(out[i].Tag, out[j].Tag) > 0 })
 	return out, nil
 }
-func (s Source) download(ctx context.Context, raw, dest string, limit int64) error {
+
+type downloadWriter struct {
+	writer            io.Writer
+	downloaded, total int64
+	progress          func(int64, int64)
+}
+
+func (w *downloadWriter) Write(p []byte) (int, error) {
+	n, err := w.writer.Write(p)
+	w.downloaded += int64(n)
+	w.progress(w.downloaded, w.total)
+	return n, err
+}
+
+func (s Source) download(ctx context.Context, raw, dest string, limit, sizeHint int64, progress func(int64, int64)) error {
 	resp, err := s.request(ctx, raw)
 	if err != nil {
 		return err
@@ -199,7 +213,19 @@ func (s Source) download(ctx context.Context, raw, dest string, limit int64) err
 	if err != nil {
 		return err
 	}
-	n, err := io.Copy(f, io.LimitReader(resp.Body, limit+1))
+	var writer io.Writer = f
+	if progress != nil {
+		total := sizeHint
+		if resp.ContentLength > 0 {
+			total = resp.ContentLength
+		}
+		if total < 0 {
+			total = 0
+		}
+		progress(0, total)
+		writer = &downloadWriter{writer: f, total: total, progress: progress}
+	}
+	n, err := io.Copy(writer, io.LimitReader(resp.Body, limit+1))
 	if err == nil && n > limit {
 		err = errors.New("release download exceeds size limit")
 	}
@@ -243,6 +269,10 @@ func checksum(data []byte, name string) (string, error) {
 	return value, nil
 }
 func (s Source) Stage(ctx context.Context, r Release, target, dir string) (string, string, error) {
+	return s.stage(ctx, r, target, dir, nil)
+}
+
+func (s Source) stage(ctx context.Context, r Release, target, dir string, progress func(int64, int64)) (string, string, error) {
 	assetName := "edgepick-" + target + ".zip"
 	var archive, sums *Asset
 	for i := range r.Assets {
@@ -268,7 +298,10 @@ func (s Source) Stage(ctx context.Context, r Release, target, dir string) (strin
 	}
 	sumPath := filepath.Join(dir, "SHA256SUMS")
 	zipPath := filepath.Join(dir, assetName)
-	if err := s.download(ctx, sums.URL, sumPath, 64<<10); err != nil {
+	if progress != nil {
+		progress(0, max(0, archive.Size))
+	}
+	if err := s.download(ctx, sums.URL, sumPath, 64<<10, 0, nil); err != nil {
 		return "", "", err
 	}
 	sumData, err := os.ReadFile(sumPath)
@@ -279,7 +312,7 @@ func (s Source) Stage(ctx context.Context, r Release, target, dir string) (strin
 	if err != nil {
 		return "", "", err
 	}
-	if err = s.download(ctx, archive.URL, zipPath, maxArchive); err != nil {
+	if err = s.download(ctx, archive.URL, zipPath, maxArchive, archive.Size, progress); err != nil {
 		return "", "", err
 	}
 	got, err := digestFile(zipPath)

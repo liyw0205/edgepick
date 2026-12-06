@@ -18,13 +18,15 @@ import (
 )
 
 type State struct {
-	ID         string     `json:"id"`
-	Phase      string     `json:"phase"`
-	Version    string     `json:"version"`
-	Error      string     `json:"error,omitempty"`
-	StartedAt  time.Time  `json:"startedAt"`
-	ChangedAt  time.Time  `json:"changedAt"`
-	FinishedAt *time.Time `json:"finishedAt,omitempty"`
+	ID              string     `json:"id"`
+	Phase           string     `json:"phase"`
+	Version         string     `json:"version"`
+	Error           string     `json:"error,omitempty"`
+	DownloadedBytes int64      `json:"downloadedBytes"`
+	TotalBytes      int64      `json:"totalBytes"`
+	StartedAt       time.Time  `json:"startedAt"`
+	ChangedAt       time.Time  `json:"changedAt"`
+	FinishedAt      *time.Time `json:"finishedAt,omitempty"`
 }
 type Info struct {
 	Current     string    `json:"current"`
@@ -257,7 +259,15 @@ func (m *Manager) prepare(ctx context.Context, tag, id string, source Source) er
 		return err
 	}
 	dir := m.store.Path("updates/" + id)
-	staged, newHash, err := source.Stage(ctx, r, m.target, dir)
+	staged, newHash, err := source.stage(ctx, r, m.target, dir, func(downloaded, total int64) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.state.ID == id && m.state.Phase == "downloading" {
+			// Polls read live progress; phase changes persist it without per-chunk disk writes.
+			m.state.DownloadedBytes = downloaded
+			m.state.TotalBytes = total
+		}
+	})
 	if err != nil {
 		return err
 	}
