@@ -52,6 +52,35 @@ test('real backend: setup, optimizations, subscriptions, schedules and backup re
     await navigate('IP 结果')
     await expect(page.locator('tbody tr')).toHaveCount(2)
     await expect(page.locator('tbody tr').first()).toContainText('中国香港')
+    await page.getByRole('combobox',{name:'地址族',exact:true}).selectOption('ipv4')
+    await page.getByRole('button',{name:/协议与端口筛选/}).click()
+    const filters=page.getByRole('dialog',{name:'协议与端口筛选',exact:true})
+    await filters.getByRole('combobox',{name:'协议',exact:true}).selectOption('https')
+    await filters.getByLabel('端口',{exact:true}).fill('443')
+    await filters.getByRole('button',{name:'应用筛选'}).click()
+    const profile=await page.getByRole('combobox',{name:'模式',exact:true}).inputValue()
+    const matching=await(await page.request.get(fixture.url+`/api/results?profile=${profile}&family=ipv4&scheme=https&port=443`)).json()
+    for(const format of ['txt','csv','json']) {
+      const link=page.getByRole('link',{name:`导出 ${format}`})
+      const href=(await link.getAttribute('href'))!
+      const exported=await page.request.get(fixture.url+href)
+      expect(exported.status()).toBe(200)
+      if(format==='json')expect((await exported.json()).results).toEqual(matching.items)
+      if(format==='csv')expect((await exported.text()).trim().split('\n')).toHaveLength(matching.items.length+1)
+      if(format==='txt') {
+        const downloading=page.waitForEvent('download')
+        await link.click()
+        const downloaded=await downloading
+        expect(downloaded.suggestedFilename()).toBe('ip_test.txt')
+        const text=(await readFile((await downloaded.path())!)).toString()
+        expect(text).toBe(await exported.text())
+        expect(text).toBe(matching.items.map((row:any)=>`${row.ip}:${row.port}#CF-${row.colo}-${row.tcpMeanMs.toFixed(2)}ms\n`).join(''))
+      }
+    }
+    await page.getByRole('button',{name:/协议与端口筛选/}).click()
+    await filters.getByRole('button',{name:'重置筛选'}).click()
+    await filters.getByRole('button',{name:'应用筛选'}).click()
+    await expect(page.locator('tbody tr')).toHaveCount(2)
     await page.evaluate(()=>window.scrollTo(0,0))
     await page.screenshot({path:testInfo.outputPath('results.png'),fullPage:true,animations:'disabled'})
     await navigate('订阅管理')

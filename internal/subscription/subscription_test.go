@@ -5,16 +5,78 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/liyw0205/edgepick/internal/config"
+	"github.com/liyw0205/edgepick/internal/jobs"
 	"github.com/liyw0205/edgepick/internal/model"
 	"github.com/liyw0205/edgepick/internal/store"
 	"go.yaml.in/yaml/v3"
 )
+
+func TestGenerationPreservesOptimizationExport(t *testing.T) {
+	for _, profile := range []string{"official", "relay"} {
+		for _, existing := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/existing=%v", profile, existing), func(t *testing.T) {
+				s, err := store.Open(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer s.Close()
+				var results []model.Result
+				for i := 1; i <= 100; i++ {
+					results = append(results, model.Result{Candidate: model.Candidate{IP: netip.MustParseAddr(fmt.Sprintf("192.0.2.%d", i)), Port: 443, Scheme: "https"}, Colo: "HKG", TraceVerified: true, TCPMeanMs: float64(i)})
+				}
+				original := jobs.Export(results)
+				if existing {
+					if err := s.Write("ip_test.txt", original); err != nil {
+						t.Fatal(err)
+					}
+				}
+				m, err := Open(s, func(string, string) (model.Snapshot, error) { return model.Snapshot{Results: results}, nil })
+				if err != nil {
+					t.Fatal(err)
+				}
+				m.Verify = func(context.Context, model.Candidate, config.Optimization, config.Edgetunnel) error { return nil }
+				c := config.Default()
+				c.Optimization.ActiveProfile = profile
+				c.Edgetunnel.Host = "worker.example.com"
+				c.Edgetunnel.UUID = "00000000-0000-4000-8000-000000000001"
+				for _, limit := range []int{50, 5} {
+					if limit != 50 {
+						for _, item := range m.List() {
+							if item.ID == profile {
+								item.NodeLimit = limit
+								item.Family = "ipv4"
+								item.Scheme = "https"
+								if _, err := m.Save(item, false); err != nil {
+									t.Fatal(err)
+								}
+								break
+							}
+						}
+					}
+					item, err := m.Generate(context.Background(), c, profile)
+					if err != nil || item.NodeCount != limit {
+						t.Fatalf("limit=%d: publication=%+v err=%v", limit, item, err)
+					}
+					got, err := s.Read("ip_test.txt", 1<<20)
+					if existing && (err != nil || string(got) != string(original)) {
+						t.Fatalf("subscription limit=%d changed the 100-result optimization export", limit)
+					}
+					if !existing && !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("subscription generated an optimization export: %v", err)
+					}
+				}
+			})
+		}
+	}
+}
 
 func TestStructuredEncodingAndSelection(t *testing.T) {
 	n := Node{Name: "中文 \"quoted\" \\ test", Address: "2001:db8::1", Port: 8443, UUID: "00000000-0000-4000-8000-000000000001", TLS: true, Host: "worker.example.com", ServerName: "tls.example.com", Path: "/a b/中文?ed=2048&x=a=b"}

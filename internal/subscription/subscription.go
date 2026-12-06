@@ -352,7 +352,6 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (Sub
 	seen := map[string]bool{}
 	names := map[string]bool{"EdgePick": true, "Auto": true, "direct": true}
 	nodes := []Node{}
-	selected := []model.Result{}
 	sni := c.Edgetunnel.ServerName
 	if sni == "" {
 		sni = c.Edgetunnel.Host
@@ -370,7 +369,6 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (Sub
 		}
 		names[name] = true
 		nodes = append(nodes, Node{Name: name, Address: ip, Port: r.Port, UUID: c.Edgetunnel.UUID, TLS: r.Scheme == "https", ServerName: sni, Host: c.Edgetunnel.Host, Path: c.Edgetunnel.WSPath, Source: r.Source, Region: r.Region, Latency: r.LatencyMeanMs()})
-		selected = append(selected, r)
 		if len(nodes) >= s.NodeLimit {
 			break
 		}
@@ -417,13 +415,6 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (Sub
 	if err := m.persist(); err != nil {
 		m.items[index] = old
 		return old, err
-	}
-	if s.ID == c.Optimization.ActiveProfile {
-		var b strings.Builder
-		for _, r := range selected {
-			fmt.Fprintf(&b, "%s#CF-%s-%.2fms\n", r.Address(), r.Colo, r.LatencyMeanMs())
-		}
-		_ = m.store.Write("ip_test.txt", []byte(b.String()))
 	}
 	return cloneItem(s, false), nil
 }

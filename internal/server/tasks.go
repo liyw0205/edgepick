@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -17,6 +18,21 @@ import (
 	"github.com/liyw0205/edgepick/internal/model"
 	"github.com/liyw0205/edgepick/internal/source"
 )
+
+func filterResults(results []model.Result, q url.Values) []model.Result {
+	filtered := []model.Result{}
+	family, scheme, port := q.Get("family"), q.Get("scheme"), q.Get("port")
+	for _, result := range results {
+		if family == "ipv4" && !result.IP.Is4() || family == "ipv6" && !result.IP.Is6() {
+			continue
+		}
+		if scheme != "" && scheme != result.Scheme || port != "" && port != strconv.Itoa(result.Port) {
+			continue
+		}
+		filtered = append(filtered, result)
+	}
+	return filtered
+}
 
 func (s *Server) taskAPI(w http.ResponseWriter, r *http.Request) bool {
 	path := r.URL.Path
@@ -111,20 +127,8 @@ func (s *Server) taskAPI(w http.ResponseWriter, r *http.Request) bool {
 			fail(w, 422, "results", err.Error())
 			return true
 		}
-		results := []model.Result{}
 		q := r.URL.Query()
-		for _, result := range snapshot.Results {
-			if q.Get("family") == "ipv4" && !result.IP.Is4() || q.Get("family") == "ipv6" && !result.IP.Is6() {
-				continue
-			}
-			if scheme := q.Get("scheme"); scheme != "" && scheme != result.Scheme {
-				continue
-			}
-			if port := q.Get("port"); port != "" && port != strconv.Itoa(result.Port) {
-				continue
-			}
-			results = append(results, result)
-		}
+		results := filterResults(snapshot.Results, q)
 		offset, _ := strconv.Atoi(q.Get("offset"))
 		if offset < 0 {
 			offset = 0
@@ -152,6 +156,7 @@ func (s *Server) taskAPI(w http.ResponseWriter, r *http.Request) bool {
 			fail(w, 404, "results", "no saved results")
 			return true
 		}
+		snapshot.Results = filterResults(snapshot.Results, r.URL.Query())
 		switch r.URL.Query().Get("format") {
 		case "json":
 			w.Header().Set("Content-Disposition", `attachment; filename="results.json"`)
