@@ -161,7 +161,10 @@ func TestUpdateShutdownRaceAndInterruptedState(t *testing.T) {
 	m, _ := Open(s, "v0.1.0", "linux-amd64")
 	m.state = State{ID: "stale", Phase: "restarting", ChangedAt: time.Now().Add(-3 * time.Minute)}
 	_ = m.persist()
-	if m.Busy() || m.State().Phase != "interrupted" {
-		t.Fatal("stale helper locks service forever")
+	if !m.Busy() || m.State().Phase != "interrupted" || !m.State().RecoveryPending {
+		t.Fatal("stale helper lost its unresolved recovery state")
+	}
+	if _, err := m.Install("v0.2.0"); err == nil {
+		t.Fatal("unresolved recovery allowed replacement")
 	}
 }

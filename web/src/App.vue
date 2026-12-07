@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { Activity, Archive, ArrowRight, CalendarClock, Database, Eye, EyeOff, Globe, HardDrive, KeyRound, LayoutDashboard, Link, LogOut, Menu, RefreshCw, Save, Settings, ShieldCheck, X, Zap } from '@lucide/vue'
+import { Activity, Archive, ArrowRight, CalendarClock, Database, Eye, EyeOff, FileText, Globe, HardDrive, KeyRound, LayoutDashboard, Link, LogOut, Menu, RefreshCw, Save, Settings, ShieldCheck, X, Zap } from '@lucide/vue'
 import { api, setCSRF } from './api'
 import { notify, reportError, dismissToast } from './feedback'
 import ToastHost from './components/ToastHost.vue'
@@ -13,6 +13,8 @@ import Update from './components/Update.vue'
 import ServiceSettings from './components/ServiceSettings.vue'
 import Backups from './components/Backups.vue'
 import Storage from './components/Storage.vue'
+import Logs from './components/Logs.vue'
+import { createReleaseCheck, type ReleaseInfo } from './releaseCheck'
 
 const state = ref<'loading'|'setup'|'login'|'ready'>('loading')
 const page = ref('overview')
@@ -24,6 +26,23 @@ const newTokenAttrs = { minlength: 8, maxlength: 128, pattern: '[\\s\\S]{8,}', t
 const tokenChange = reactive({ oldToken: '', newToken: '', newTokenConfirm: '' })
 const status = ref<any>({})
 const config = ref<any>(null)
+const checks = createReleaseCheck({
+  request: async (version, signal) => {
+    const info = await api<ReleaseInfo>(`update?version=${encodeURIComponent(version)}`, 'GET', undefined, signal)
+    const running = await api('status', 'GET', undefined, signal)
+    return { info, status: running }
+  },
+  onStatus: running => { status.value = running },
+})
+const latestRelease = checks.latest
+let checkTimer: ReturnType<typeof setInterval> | undefined
+function syncChecks() {
+  const ready = state.value === 'ready' && !!status.value.instanceId
+  checks.configure(ready ? { instanceId: status.value.instanceId, version: status.value.version, channel: config.value?.update?.channel || 'auto', intervalHours: config.value?.update?.checkIntervalHours || 24 } : undefined)
+  checks.setEnabled(ready && !document.hidden)
+  if (ready && !document.hidden) void checks.refresh(false, '')
+}
+watch([state, () => status.value.instanceId, () => status.value.version, () => config.value?.update?.channel, () => config.value?.update?.checkIntervalHours], syncChecks)
 const uuid = ref('')
 const clearUUID = ref(false)
 const jobs=ref<any[]>([])
@@ -34,6 +53,7 @@ const nav = [ { id:'overview', name:'概览', icon:LayoutDashboard },{id:'optimi
 nav.push({id:'update',name:'程序更新',icon:RefreshCw})
 nav.push({id:'backups',name:'备份管理',icon:Archive})
 nav.push({id:'storage',name:'存储管理',icon:HardDrive})
+nav.push({id:'logs',name:'日志',icon:FileText})
 const title = computed(() => nav.find(n=>n.id===page.value)?.name || '概览')
 function restorePage(){const path=location.pathname.slice(1);if(nav.some(item=>item.id===path))page.value=path}
 watch(page,value=>{if(state.value==='ready'&&location.pathname!=='/'+value){const url=new URL(location.href);url.pathname='/'+value;history.pushState(null,'',url)}})
@@ -47,7 +67,16 @@ async function restored(){uuid.value='';clearUUID.value=false;await action(refre
 async function refreshOverview(){try{overview.value=await api('overview')}catch(e){reportError(e)}}
 watch([state,jobRevision,page],()=>{if(state.value==='ready'&&page.value==='overview')refreshOverview()})
 watch(state,value=>{events?.close();if(value==='ready'){events=new EventSource('/api/events');events.addEventListener('snapshot',e=>{jobs.value=JSON.parse((e as MessageEvent).data).jobs})}})
-onUnmounted(()=>{events?.close();window.removeEventListener('popstate',restorePage)})
+watch(jobs,(next,previous)=>{
+  if(state.value!=='ready')return
+  for(const job of next){
+    const old=previous.find(item=>item.id===job.id)
+    if(!old||old.state!=='running'||job.state==='running')continue
+    if(job.error)reportError(`优选任务${job.state==='failed'?'失败':'结束'}：${job.error}`)
+    else notify(job.state==='succeeded'?'优选任务已完成':job.state==='cancelled'?'优选任务已取消':'优选任务已结束')
+  }
+})
+onUnmounted(()=>{events?.close();checks.cancel();clearInterval(checkTimer);document.removeEventListener('visibilitychange',syncChecks);window.removeEventListener('popstate',restorePage)})
 async function initialize() {
   try {
     const authState = await api('auth/state')
@@ -70,7 +99,7 @@ async function saveConfig() {await action(async()=>{
 })}
 async function logout() {await action(async()=>{await api('auth/logout','POST');setCSRF('');state.value='login';config.value=null})}
 async function changeToken() {await action(async()=>{await api('auth/token','PUT',tokenChange);Object.assign(tokenChange,{oldToken:'',newToken:'',newTokenConfirm:''});setCSRF('');state.value='login';notify('Token 已修改，请重新登录')})}
-onMounted(()=>{restorePage();window.addEventListener('popstate',restorePage);initialize();window.addEventListener('edgepick-unauthorized',()=>{state.value='login';setCSRF('')})})
+onMounted(()=>{restorePage();window.addEventListener('popstate',restorePage);initialize();window.addEventListener('edgepick-unauthorized',()=>{state.value='login';setCSRF('')});document.addEventListener('visibilitychange',syncChecks);checkTimer=setInterval(syncChecks,15000)})
 </script>
 
 <template>
@@ -104,12 +133,13 @@ onMounted(()=>{restorePage();window.addEventListener('popstate',restorePage);ini
     <div class="workspace">
       <header class="topbar"><div class="row"><button class="icon-button mobile-only" title="打开导航" @click="mobileNav=true"><Menu :size="22"/></button><span>管理控制台</span></div><div class="row"><span class="port">:{{status.port}}</span><button class="icon-button" title="刷新" :disabled="busy" @click="action(refresh)"><RefreshCw :size="18"/></button></div></header>
       <main id="main" tabindex="-1" class="content">
+        <aside v-if="latestRelease?.available" class="release-reminder" aria-label="版本更新提醒"><span>发现 EdgePick {{latestRelease.latest}}<small class="muted">最近检测：{{new Date(latestRelease.checkedAt).toLocaleString()}}</small></span><button @click="page='update'"><RefreshCw :size="17"/>查看更新</button></aside>
         <div class="page-heading"><div><p class="eyebrow">EDGEPICK</p><h1>{{title}}</h1></div></div>
         <template v-if="page==='overview'">
           <div class="summary"><div><span>当前模式</span><strong>{{status.activeProfile==='official'?'官方优选':'中转优选'}}</strong></div><div><span>监听端口</span><strong>{{status.port}}</strong></div><div><span>运行版本</span><strong>{{status.version}}</strong></div></div>
           <section class="section"><div class="section-title"><h2>优选结果</h2><button class="primary" @click="page='optimize'"><Zap :size="17"/>优选 IP</button></div><dl class="details"><div><dt>最低 TCP 延迟</dt><dd>{{overview.bestTCPMeanMs===undefined?'尚无结果':overview.bestTCPMeanMs.toFixed(2)+' ms'}}</dd></div><div><dt>有效 IP 数</dt><dd>{{overview.resultCount||0}}</dd></div><div><dt>最近成功</dt><dd>{{overview.finishedAt?new Date(overview.finishedAt).toLocaleString():'尚无结果'}}</dd></div><div><dt>下次计划</dt><dd>{{overview.nextAt?new Date(overview.nextAt).toLocaleString():'暂无计划'}}</dd></div></dl></section>
           <section class="section"><h2>运行配置</h2><dl class="details"><div><dt>HOST</dt><dd>{{config.edgetunnel.host||'未配置'}}</dd></div><div><dt>UUID</dt><dd>{{config.uuidConfigured?'已配置':'未配置'}}</dd></div><div><dt>数据目录</dt><dd class="mono">{{status.dataDir}}</dd></div><div><dt>启动时间</dt><dd>{{new Date(status.startedAt).toLocaleString()}}</dd></div></dl><button class="quiet" @click="page='settings'"><Settings :size="17"/>修改配置</button></section>
-          <section class="section"><div class="section-title"><h2>最近任务</h2><button @click="page='optimize'"><Zap :size="17"/>优选 IP</button></div><p v-if="jobs.length===0" class="empty">尚无优选任务</p><article v-for="job in jobs.slice(0,5)" :key="job.id" class="job-row"><strong>{{job.profileId==='official'?'官方优选':'中转优选'}} · {{job.state}}</strong><small>{{new Date(job.startedAt).toLocaleString()}} · 通过 {{job.progress.passed}} / {{job.progress.total}}</small><p v-if="job.error" class="error">{{job.error}}</p></article></section>
+          <section class="section"><div class="section-title"><h2>最近任务</h2><button @click="page='logs'"><FileText :size="17"/>查看日志</button></div><p v-if="jobs.length===0" class="empty">尚无优选任务</p><article v-for="job in jobs.slice(0,5)" :key="job.id" class="job-row"><strong>{{job.profileId==='official'?'官方优选':'中转优选'}} · {{job.state}}</strong><small>{{new Date(job.startedAt).toLocaleString()}} · 通过 {{job.progress.passed}} / {{job.progress.total}}</small></article></section>
         </template>
         <Optimize v-if="page==='optimize'&&config" :config="config" :jobs="jobs" @updated="config=$event"/>
         <Results v-if="page==='results'&&config" :profile="config.optimization.activeProfile" :job-revision="jobRevision"/>
@@ -118,7 +148,8 @@ onMounted(()=>{restorePage();window.addEventListener('popstate',restorePage);ini
         <Schedules v-if="page==='schedules'"/>
         <Backups v-if="page==='backups'&&config" :config="config" @restored="restored"/>
         <Storage v-if="page==='storage'"/>
-        <Update v-if="page==='update'&&config" :config="config" :current-version="status.version" :current-instance-id="status.instanceId" @updated="config=$event"/>
+        <Update v-if="page==='update'&&config" :config="config" :current-version="status.version" :current-instance-id="status.instanceId" :checks="checks" @updated="config=$event"/>
+        <Logs v-if="page==='logs'" :jobs="jobs"/>
         <form v-if="page==='settings'&&config" @submit.prevent="saveConfig">
           <section class="section"><h2>edgetunnel</h2><div class="form-grid"><label>HOST<input v-model="config.edgetunnel.host" placeholder="worker.example.com" spellcheck="false"/></label><label>UUID<span class="input-action"><input v-model="uuid" type="password" :placeholder="config.uuidConfigured?'已配置，留空保留':'尚未配置'" autocomplete="new-password"/><KeyRound :size="18"/></span></label><label>WebSocket 路径<input v-model="config.edgetunnel.wsPath" spellcheck="false"/></label></div><label class="check"><input v-model="clearUUID" type="checkbox"/>清除已保存的 UUID</label>
             <details><summary>高级 TLS 设置</summary><label>服务器名称 (SNI)<input v-model="config.edgetunnel.serverName" :placeholder="config.edgetunnel.host || '默认使用 HOST'" spellcheck="false"/></label></details>

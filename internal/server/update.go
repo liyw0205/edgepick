@@ -12,11 +12,14 @@ func (s *Server) updateAPI(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	if r.URL.Path == "/api/update/sources/test" && r.Method == "POST" {
-		var body updater.Settings
+		var body struct {
+			Source  string `json:"source"`
+			Version string `json:"version"`
+		}
 		if !decode(w, r, &body) {
 			return true
 		}
-		respond(w, 200, s.App.Updater.Source.Test(r.Context(), body))
+		respond(w, 200, s.App.Updater.TestSource(r.Context(), body.Version, updater.Settings{Source: body.Source, Channel: s.App.Config().Update.Channel}))
 		return true
 	}
 	if r.URL.Path == "/api/update/releases" && r.Method == "GET" {
@@ -30,6 +33,15 @@ func (s *Server) updateAPI(w http.ResponseWriter, r *http.Request) bool {
 	}
 	if r.URL.Path == "/api/update/state" && r.Method == "GET" {
 		respond(w, 200, s.App.Updater.State())
+		return true
+	}
+	if r.URL.Path == "/api/update/history" && r.Method == "GET" {
+		items, err := s.App.Updater.History()
+		if err != nil {
+			fail(w, 500, "history", err.Error())
+		} else {
+			respond(w, 200, map[string]any{"items": items})
+		}
 		return true
 	}
 	if r.URL.Path == "/api/update" && r.Method == "GET" {

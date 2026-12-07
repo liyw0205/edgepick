@@ -11,13 +11,14 @@ const config = {
 }
 
 test.beforeEach(async ({ page }) => {
+  let updateChannel = 'stable'
   await page.route('**/api/**', async route => {
     const request = route.request()
     const path = new URL(request.url()).pathname.replace('/api/', '')
     const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
     if (path === 'auth/state') return json({ setupRequired: true })
     if (path === 'auth/setup' || path === 'auth/session') return json({ csrf: 'csrf-fixture', expires: new Date(Date.now() + 86400000).toISOString() })
-    if (path === 'status') return json({ version: 'test', instanceId: 'fixture', startedAt: new Date().toISOString(), port: 19199, configuredPort: 19199, activeProfile: 'official', setupRequired: false, dataDir: '/tmp/.cfip', activeJob: '' })
+    if (path === 'status') return json({ version: 'v0.1.0', instanceId: 'fixture', startedAt: new Date().toISOString(), port: 19199, configuredPort: 19199, activeProfile: 'official', setupRequired: false, dataDir: '/tmp/.cfip', activeJob: '' })
     if (path === 'config') return request.method() === 'PATCH' ? json({ config, restartRequired: false }) : json(config)
     if (path === 'jobs') return json({ items: [] })
     if (path === 'overview') return json({ resultCount:0 })
@@ -29,12 +30,13 @@ test.beforeEach(async ({ page }) => {
     if (path === 'schedules') return json({ items: [] })
     if (path === 'update/state') return json({})
     if (path === 'update/sources') return json({items:[{id:'direct',name:'GitHub 直连'},{id:'gh-proxy',name:'gh-proxy.com'},{id:'ghfast',name:'ghfast.top'}]})
-    if (path === 'update/sources/test') return json({id:request.postDataJSON().source,ok:true,latencyMs:40})
+    if (path === 'update/sources/test') return json({id:request.postDataJSON().source,version:request.postDataJSON().version,target:'linux-amd64',ok:true,latencyMs:40})
     if (path === 'update/releases') return json({items:[{tag_name:'v0.2.0',body:'Fixture release notes',published_at:'2026-12-02T00:00:00Z',prerelease:false}]})
-    if (path === 'update') return json({ current:'v0.1.0',latest:'v0.2.0',target:'linux-amd64',available:true,installable:true,notes:'Fixture release notes',state:{} })
+    if (path === 'update') return json({ current:'v0.1.0',latest:'v0.2.0',target:'linux-amd64',channel:updateChannel,checkedAt:new Date().toISOString(),available:true,installable:true,notes:'Fixture release notes',state:{} })
     if (path === 'events') return route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': fixture\n\n' })
     return json({ error: { message: `unhandled fixture route ${path}` } }, 404)
   })
+  page.on('request', request => { if (request.url().endsWith('/api/config') && request.method() === 'PATCH') { const channel = request.postDataJSON()?.update?.channel; if (channel) updateChannel = channel === 'auto' ? 'stable' : channel } })
 })
 
 for (const width of [320, 390, 1440]) {
@@ -315,11 +317,11 @@ for (const width of [320,390,1440]) {
       if(route.request().method()==='PATCH'){const body=route.request().postDataJSON();patches.push(body);savedConfig={...savedConfig,revision:2,update:body.update};return route.fulfill({json:{config:savedConfig}})}
       return route.fulfill({json:savedConfig})
     })
-    await page.route('**/api/update/sources/test',route=>{const body=route.request().postDataJSON();expect(Object.keys(body)).toEqual(['source']);const id=body.source;requests.push(id);return route.fulfill({json:{id,ok:id!=='direct',timedOut:id==='direct',latencyMs:id==='direct'?10000:25}})})
+    await page.route('**/api/update/sources/test',route=>{const body=route.request().postDataJSON();expect(body.version).toBe('v0.2.0');const id=body.source;requests.push(id);return route.fulfill({json:{id,version:body.version,target:'linux-amd64',ok:id!=='direct',timedOut:id==='direct',latencyMs:id==='direct'?10000:25}})})
     await page.route('**/api/update/install',route=>{installation=route.request().postDataJSON();return route.fulfill({json:{phase:'downloading',version:'v0.2.0'}})})
     await page.goto('/update');await page.getByLabel('Token',{exact:true}).fill('fixture8');await page.getByLabel('确认 Token').fill('fixture8');await page.getByRole('button',{name:'保存并进入'}).click()
     await page.getByLabel('更新通道').selectOption('prerelease')
-    await expect(page.getByRole('status')).toContainText('更新通道已保存')
+    await expect(page.locator('.toast')).toContainText('更新通道已保存')
     await page.getByRole('button',{name:'下载源',exact:true}).click()
     const dialog=page.getByRole('dialog',{name:'下载源',exact:true})
     await expect(dialog.getByLabel('自定义加速源',{exact:true})).toHaveCount(0)
@@ -339,7 +341,7 @@ for (const width of [320,390,1440]) {
     await releases.getByRole('button',{name:'更新日志'}).click()
     const notes=page.getByRole('dialog',{name:'v0.2.0 更新日志'});await expect(notes).toContainText('Fixture release notes')
     await notes.getByTitle('关闭',{exact:true}).click();await releases.getByRole('button',{name:'选择版本'}).click()
-    await expect(page.getByLabel('指定版本')).toHaveValue('v0.2.0')
+    await expect(page.getByRole('definition').filter({hasText:'v0.2.0'})).toHaveCount(2)
     await expect(page.getByRole('button',{name:'安装 v0.2.0'})).toBeVisible()
     await page.getByRole('button',{name:'安装 v0.2.0'}).click()
     await expect(dialog.getByRole('radio',{name:/gh-proxy.com/})).toBeChecked()

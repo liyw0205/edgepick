@@ -151,10 +151,11 @@ func mustIP() netip.Addr { return netip.MustParseAddr("192.0.2.1") }
 
 func TestHelperReplacementAndMigrationRollback(t *testing.T) {
 	for _, tc := range []struct {
-		schema int
-		fail   bool
-	}{{1, false}, {1, true}, {2, false}, {2, true}} {
-		t.Run(fmt.Sprintf("schema=%d/fail=%v", tc.schema, tc.fail), func(t *testing.T) {
+		schema  int
+		fail    bool
+		oldFail bool
+	}{{1, false, false}, {1, true, false}, {2, false, false}, {2, true, false}, {2, true, true}} {
+		t.Run(fmt.Sprintf("schema=%d/fail=%v/oldFail=%v", tc.schema, tc.fail, tc.oldFail), func(t *testing.T) {
 			fail := tc.fail
 			root := t.TempDir()
 			dir := filepath.Join(root, ".cfip")
@@ -222,7 +223,7 @@ func TestHelperReplacementAndMigrationRollback(t *testing.T) {
 			}
 			old := filepath.Join(root, "edgepick"+suffix)
 			staged := filepath.Join(updateDir, "new-edgepick"+suffix)
-			copyTestExecutable(t, old, "v0.1.0", false)
+			copyTestExecutable(t, old, "v0.1.0", tc.oldFail)
 			copyTestExecutable(t, staged, "v0.2.0", fail)
 			oldMode := os.FileMode(0700)
 			if tc.schema == 2 {
@@ -257,7 +258,23 @@ func TestHelperReplacementAndMigrationRollback(t *testing.T) {
 			}
 			_ = s.Close()
 			t.Cleanup(func() { _ = service.Stop(dir) })
-			if err = updater.RunHelper(dir, id); err != nil {
+			authHash := hash(t, filepath.Join(dir, "auth.json"))
+			err = updater.RunHelper(dir, id)
+			if tc.oldFail {
+				var failed updater.State
+				journal := &store.Store{Dir: dir}
+				if readErr := journal.ReadJSON("updates/state.json", &failed); readErr != nil {
+					t.Fatal(readErr)
+				}
+				if err == nil || failed.Phase != "failed" || !failed.RecoveryPending || !failed.Busy() || !strings.Contains(failed.Error, "service restart failed") {
+					t.Fatalf("failed recovery reported completion: %+v err=%v", failed, err)
+				}
+				if hash(t, old) != p.OldHash {
+					t.Fatal("old executable was not restored")
+				}
+				return
+			}
+			if err != nil {
 				t.Fatal(err)
 			}
 			if suffix == "" {
@@ -283,8 +300,11 @@ func TestHelperReplacementAndMigrationRollback(t *testing.T) {
 			if fail {
 				want = "rolled_back"
 			}
-			if state.Phase != want {
+			if state.Phase != want || state.RecoveryPending {
 				t.Fatalf("state: %s", body)
+			}
+			if hash(t, filepath.Join(dir, "auth.json")) != authHash {
+				t.Fatal("authentication changed during update or recovery")
 			}
 			response, err := http.Get(links["v2ray"])
 			if err != nil {

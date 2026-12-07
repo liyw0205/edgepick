@@ -21,6 +21,8 @@ type State struct {
 	ID              string     `json:"id"`
 	Phase           string     `json:"phase"`
 	Version         string     `json:"version"`
+	PreviousVersion string     `json:"previousVersion,omitempty"`
+	RecoveryPending bool       `json:"recoveryPending,omitempty"`
 	Error           string     `json:"error,omitempty"`
 	DownloadedBytes int64      `json:"downloadedBytes"`
 	TotalBytes      int64      `json:"totalBytes"`
@@ -29,7 +31,7 @@ type State struct {
 	FinishedAt      *time.Time `json:"finishedAt,omitempty"`
 }
 
-func (s State) Busy() bool { return busyPhase(s.Phase) }
+func (s State) Busy() bool { return busyPhase(s.Phase) || s.RecoveryPending }
 
 type Info struct {
 	Current     string    `json:"current"`
@@ -42,6 +44,8 @@ type Info struct {
 	State       State     `json:"state"`
 	PublishedAt time.Time `json:"publishedAt"`
 	Channel     string    `json:"channel"`
+	CheckedAt   time.Time `json:"checkedAt"`
+	AssetName   string    `json:"assetName"`
 }
 type Plan struct {
 	ID         string            `json:"id"`
@@ -103,13 +107,14 @@ func (m *Manager) persist() error { return m.store.WriteJSON("updates/state.json
 func (m *Manager) State() State {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.state.Phase == "restarting" || m.state.Phase == "rollback" {
+	if m.state.Phase == "restarting" || m.state.Phase == "rollback" || m.state.RecoveryPending {
 		var persisted State
 		if m.store.ReadJSON("updates/state.json", &persisted) == nil && persisted.ID == m.state.ID {
 			m.state = persisted
 		}
 		if busyPhase(m.state.Phase) && !m.state.ChangedAt.IsZero() && time.Since(m.state.ChangedAt) > 2*time.Minute {
 			m.state.Phase = "interrupted"
+			m.state.RecoveryPending = true
 			m.state.Error = "update helper did not finish; inspect update state and server logs before retrying"
 			now := time.Now().UTC()
 			m.state.FinishedAt = &now
@@ -118,7 +123,7 @@ func (m *Manager) State() State {
 	}
 	return m.state
 }
-func (m *Manager) Busy() bool { return busyPhase(m.State().Phase) }
+func (m *Manager) Busy() bool { return m.State().Busy() }
 func (m *Manager) Close() {
 	m.mu.Lock()
 	m.closing = true
@@ -143,6 +148,8 @@ func (m *Manager) Check(ctx context.Context, tag string, settings ...Settings) (
 	i.URL = r.URL
 	i.PublishedAt = r.PublishedAt
 	i.Channel = source.Settings.Channel
+	i.CheckedAt = time.Now().UTC()
+	i.AssetName = "edgepick-" + m.target + ".zip"
 	i.Available = !semver.IsValid(m.current) || semver.Compare(r.Tag, m.current) > 0
 	archive, sums := false, false
 	for _, a := range r.Assets {
@@ -153,7 +160,8 @@ func (m *Manager) Check(ctx context.Context, tag string, settings ...Settings) (
 			sums = true
 		}
 	}
-	i.Installable = SupportedTarget(m.target) && archive && sums && i.Available
+	i.State = m.State()
+	i.Installable = SupportedTarget(m.target) && archive && sums && i.Available && !i.State.Busy()
 	return i, nil
 }
 func (m *Manager) configuredSource(settings []Settings) (Source, error) {
@@ -173,6 +181,7 @@ func (m *Manager) Releases(ctx context.Context, settings Settings) ([]Release, e
 }
 
 func (m *Manager) Install(tag string, settings ...Settings) (State, error) {
+	m.State()
 	source, err := m.configuredSource(settings)
 	if err != nil {
 		return State{}, err
@@ -191,13 +200,17 @@ func (m *Manager) Install(tag string, settings ...Settings) (State, error) {
 		m.mu.Unlock()
 		return State{}, errors.New("service is shutting down")
 	}
-	if busyPhase(m.state.Phase) {
+	if m.state.Busy() {
 		defer m.mu.Unlock()
 		return m.state, errors.New("an update is already running")
 	}
 	old := m.state
+	if err := m.archiveLocked(); err != nil {
+		m.mu.Unlock()
+		return old, fmt.Errorf("cannot preserve update history: %w", err)
+	}
 	now := time.Now().UTC()
-	m.state = State{ID: store.Secret()[:24], Phase: "downloading", StartedAt: now, ChangedAt: now}
+	m.state = State{ID: store.Secret()[:24], Phase: "downloading", Version: tag, PreviousVersion: m.current, StartedAt: now, ChangedAt: now}
 	if err := m.persist(); err != nil {
 		m.state = old
 		m.mu.Unlock()
@@ -270,7 +283,7 @@ func (m *Manager) prepare(ctx context.Context, tag, id string, source Source) er
 			m.state.DownloadedBytes = downloaded
 			m.state.TotalBytes = total
 		}
-	})
+	}, func() error { return m.setPhase("verifying", nil) })
 	if err != nil {
 		return err
 	}

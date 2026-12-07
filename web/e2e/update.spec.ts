@@ -9,6 +9,7 @@ async function fixture(page: Page) {
     setupRequired: true, stall: false, offline: false, stateRequests: 0,
     installation: undefined as any, configWrites: 0,
   }
+  await page.route('**/readyz', route => route.fulfill({ json: { ready: true } }))
   await page.route('**/api/**', async route => {
     const request = route.request(), path = new URL(request.url()).pathname.slice(5)
     const json = (body: any) => route.fulfill({ json: body })
@@ -30,7 +31,7 @@ async function fixture(page: Page) {
     if (path === 'update/sources') return json({ items: [{ id: 'direct', name: 'GitHub 直连' }, { id: 'ghfast', name: 'ghfast.top' }] })
     if (path === 'update') {
       expect(new URL(request.url()).searchParams.has('source')).toBe(false)
-      return json({ current: 'v0.1.0', latest: 'v0.2.0', available: true, installable: true, state: data.state })
+      return json({ current: data.runtime.version, latest: 'v0.2.0', channel: 'stable', target: 'linux-arm64', checkedAt: new Date().toISOString(), notes: '中文更新说明', available: data.runtime.version !== 'v0.2.0', installable: data.runtime.version !== 'v0.2.0', state: data.state })
     }
     if (path === 'update/install') {
       data.installation = request.postDataJSON()
@@ -128,7 +129,7 @@ test('restart refreshes immediately only after the same task succeeds on the new
   data.state = { ...task, phase: 'restarting', downloadedBytes: task.totalBytes }
   await expect(page.locator('.reconnect-message')).toContainText('正在重新连接服务')
   data.state = { ...data.state, phase: 'succeeded' }
-  await expect(page.getByRole('definition').filter({ hasText: /^更新成功$/ })).toBeVisible()
+  await expect(page.locator('.update-download')).toHaveCount(0)
   await page.waitForTimeout(1200)
   expect(reloads).toBe(0)
   data.runtime = { ...data.runtime, version: 'v0.2.0', instanceId: 'new-process' }
@@ -161,7 +162,6 @@ test('a different task cannot trigger a refresh', async ({ page }) => {
   page.on('framenavigated', frame => { if (frame === page.mainFrame()) reloads++ })
   data.state = { ...task, id: 'another-task', phase: 'succeeded' }
   data.runtime = { ...data.runtime, version: 'v0.2.0', instanceId: 'new-process' }
-  await expect(page.getByRole('definition').filter({ hasText: /^更新成功$/ })).toBeVisible()
   await page.waitForTimeout(1000)
   expect(reloads).toBe(0)
 })
@@ -177,7 +177,7 @@ test('rollback and failure show their cause instead of refreshing the old servic
   data.offline = false
   data.state = { ...task, phase: 'rolled_back', error: 'new service failed health checks; previous executable restored' }
   await expect(page.locator('.toast.alert')).toContainText('已恢复旧版本：new service failed health checks')
-  await expect(page.locator('.reconnect-message')).not.toContainText('正在重新连接服务')
+  await expect(page.locator('.reconnect-message')).toHaveCount(0)
   expect(reloads).toBe(0)
 })
 

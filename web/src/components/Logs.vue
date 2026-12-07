@@ -1,0 +1,35 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { FileText, RefreshCw, Search } from '@lucide/vue'
+import { api } from '../api'
+import { date, phases, type UpdateState } from '../updateState'
+import EditorDialog from './EditorDialog.vue'
+const props=defineProps<{jobs:any[]}>()
+const category=ref('update'),query=ref(''),updates=ref<UpdateState[]>([]),schedules=ref<any[]>([]),error=ref(''),loading=ref(false),detail=ref<any>(null)
+let timer:ReturnType<typeof setTimeout>|undefined,controller:AbortController|undefined,stopped=false
+const items=computed(()=>{
+  const rows=category.value==='update'?updates.value.map(item=>({id:item.id,time:item.startedAt||item.changedAt,title:[item.previousVersion,item.version].filter(Boolean).join(' → ')||'程序更新',state:phases[item.phase||'']||item.phase,error:item.error,result:item})):
+    category.value==='jobs'?props.jobs.map(item=>({id:item.id,time:item.startedAt,title:item.profileId==='official'?'官方优选':'中转优选',state:item.state,error:item.error,result:item})):
+    schedules.value.filter(item=>item.lastAt).map(item=>({id:item.id,time:item.lastAt,title:item.name,state:item.lastError?'失败':'完成',error:item.lastError,result:item}))
+  return rows.filter(item=>[item.title,item.id,item.state,item.error].join(' ').toLowerCase().includes(query.value.toLowerCase().trim()))
+})
+async function load(){
+  if(loading.value||stopped||document.hidden)return
+  loading.value=true;const c=new AbortController();controller=c;const timeout=setTimeout(()=>c.abort(),10000)
+  try{const u=await api('update/history','GET',undefined,c.signal);const s=await api('schedules','GET',undefined,c.signal);if(!stopped&&!c.signal.aborted){updates.value=u.items;schedules.value=s.items;error.value=''}}
+  catch(e){if(!stopped)error.value='日志读取失败：'+(e instanceof Error?e.message:String(e))}
+  finally{clearTimeout(timeout);loading.value=false;controller=undefined;clearTimeout(timer);if(!stopped)timer=setTimeout(load,5000)}
+}
+function visible(){if(!document.hidden)void load();else{clearTimeout(timer);controller?.abort()}}
+onMounted(()=>{void load();document.addEventListener('visibilitychange',visible)})
+onUnmounted(()=>{stopped=true;clearTimeout(timer);controller?.abort();document.removeEventListener('visibilitychange',visible)})
+</script>
+<template>
+  <section class="section"><div class="section-title"><h2>操作记录</h2><button :disabled="loading" @click="load"><RefreshCw :size="17"/>刷新日志</button></div>
+    <p v-if="error" class="error" role="alert">{{error}}</p>
+    <div class="form-grid"><label>日志分类<select v-model="category"><option value="update">程序更新（最近 50 条）</option><option value="jobs">优选任务</option><option value="schedules">定时任务最近执行</option></select></label><label>搜索日志<span class="input-action"><input v-model="query" placeholder="版本、错误或任务 ID"/><Search :size="17"/></span></label></div>
+    <p v-if="!items.length" class="empty">暂无匹配的记录</p>
+    <article v-for="item in items" :key="item.id" class="log-row"><div><strong>{{item.title}}</strong><small>{{date(item.time)}} · {{item.state}}</small><p v-if="item.error" class="log-error">{{item.error}}</p></div><button @click="detail=item"><FileText :size="17"/>查看结果</button></article>
+  </section>
+  <EditorDialog v-if="detail" title="日志详情" wide @close="detail=null"><dl class="details"><div><dt>时间</dt><dd>{{date(detail.time)}}</dd></div><div><dt>版本 / 任务</dt><dd>{{detail.title}}</dd></div><div><dt>状态</dt><dd>{{detail.state}}</dd></div></dl><p v-if="detail.error" class="log-error">{{detail.error}}</p><pre class="release-notes">{{JSON.stringify(detail.result,null,2)}}</pre></EditorDialog>
+</template>

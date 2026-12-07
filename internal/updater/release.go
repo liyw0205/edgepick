@@ -272,7 +272,7 @@ func (s Source) Stage(ctx context.Context, r Release, target, dir string) (strin
 	return s.stage(ctx, r, target, dir, nil)
 }
 
-func (s Source) stage(ctx context.Context, r Release, target, dir string, progress func(int64, int64)) (string, string, error) {
+func (s Source) stage(ctx context.Context, r Release, target, dir string, progress func(int64, int64), verifying ...func() error) (string, string, error) {
 	assetName := "edgepick-" + target + ".zip"
 	var archive, sums *Asset
 	for i := range r.Assets {
@@ -314,6 +314,11 @@ func (s Source) stage(ctx context.Context, r Release, target, dir string, progre
 	}
 	if err = s.download(ctx, archive.URL, zipPath, maxArchive, archive.Size, progress); err != nil {
 		return "", "", err
+	}
+	if len(verifying) > 0 {
+		if err = verifying[0](); err != nil {
+			return "", "", err
+		}
 	}
 	got, err := digestFile(zipPath)
 	if err != nil || got != want {

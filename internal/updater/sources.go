@@ -13,10 +13,14 @@ import (
 )
 
 type ChannelSettings struct {
-	Channel string `json:"channel"`
+	Channel            string `json:"channel"`
+	CheckIntervalHours int    `json:"checkIntervalHours,omitempty"`
 }
 
 func (settings ChannelSettings) Validate() error {
+	if settings.CheckIntervalHours < 0 || settings.CheckIntervalHours > 168 {
+		return errors.New("update check interval must be between 1 and 168 hours (0 uses 24 hours)")
+	}
 	if settings.Channel != "" && settings.Channel != "auto" && settings.Channel != "stable" && settings.Channel != "prerelease" {
 		return errors.New("invalid update channel")
 	}
@@ -90,6 +94,8 @@ type SourceTest struct {
 	LatencyMs int64  `json:"latencyMs"`
 	TimedOut  bool   `json:"timedOut,omitempty"`
 	Error     string `json:"error,omitempty"`
+	Version   string `json:"version,omitempty"`
+	Target    string `json:"target,omitempty"`
 }
 
 func (s Source) Test(ctx context.Context, settings Settings) SourceTest {
@@ -106,7 +112,8 @@ func (s Source) Test(ctx context.Context, settings Settings) SourceTest {
 	defer cancel()
 	probeURL := s.ProbeURL
 	if probeURL == "" {
-		probeURL = "https://github.com/" + Repository + "/releases/download/v0.1.0-rc.5/SHA256SUMS"
+		result.Error = "select and check a release before testing download sources"
+		return result
 	}
 	start := time.Now()
 	resp, err := s.requestMethod(ctx, http.MethodHead, probeURL)
@@ -118,6 +125,35 @@ func (s Source) Test(ctx context.Context, settings Settings) SourceTest {
 	result.TimedOut = errors.Is(err, context.DeadlineExceeded)
 	if err != nil {
 		result.Error = fmt.Sprintf("latency probe failed: %s", err)
+	}
+	return result
+}
+
+// Resolve metadata directly, then measure only the selected platform archive headers.
+func (m *Manager) TestSource(ctx context.Context, tag string, settings Settings) SourceTest {
+	result := SourceTest{ID: settings.Source, Version: tag, Target: m.target}
+	ctx, cancel := context.WithTimeout(ctx, MaxSourceLatency)
+	defer cancel()
+	source, err := m.configuredSource([]Settings{settings})
+	if err == nil {
+		var release Release
+		release, err = source.Fetch(ctx, tag)
+		if err == nil {
+			for _, asset := range release.Assets {
+				if asset.Name == "edgepick-"+m.target+".zip" {
+					source.ProbeURL = asset.URL
+					result = source.Test(ctx, source.Settings)
+					result.Version, result.Target = release.Tag, m.target
+					return result
+				}
+			}
+			err = errors.New("selected release has no archive for the running platform")
+		}
+	}
+	result.Error = err.Error()
+	result.TimedOut = errors.Is(err, context.DeadlineExceeded)
+	if result.TimedOut {
+		result.LatencyMs = MaxSourceLatency.Milliseconds()
 	}
 	return result
 }

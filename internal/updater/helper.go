@@ -71,13 +71,6 @@ func RunHelper(dir, id string) (result error) {
 	if s == nil {
 		return errors.New("old service did not release the data directory")
 	}
-	defer func() {
-		if result != nil {
-			if _, err := service.Connect(absolute); err != nil {
-				_, _ = service.StartExecutable(absolute, p.Executable)
-			}
-		}
-	}()
 	var state State
 	if err = s.ReadJSON("updates/state.json", &state); err != nil {
 		s.Close()
@@ -98,6 +91,23 @@ func RunHelper(dir, id string) (result error) {
 		}
 		return s.WriteJSON("updates/state.json", state)
 	}
+	defer func() {
+		if result == nil {
+			return
+		}
+		s = &store.Store{Dir: absolute}
+		state.RecoveryPending = true
+		// Never restart an unverified replacement after a failed restore.
+		if hash, e := digestFile(p.Executable); e == nil && hash == p.OldHash {
+			if client, e := service.StartExecutable(absolute, p.Executable); e == nil {
+				after, identityErr := identity(absolute)
+				if checkService(client, absolute, p.OldVersion) == nil && identityErr == nil && persistentIdentityMatches(p.Identity, after, backupStatePath(absolute, id), absolute) {
+					state.RecoveryPending = false
+				}
+			}
+		}
+		_ = finish("failed", result)
+	}()
 	oldHash, err := digestFile(p.Executable)
 	if err != nil || oldHash != p.OldHash {
 		_ = finish("failed", errors.New("running binary changed during update"))
@@ -148,7 +158,10 @@ func RunHelper(dir, id string) (result error) {
 		return err
 	}
 	if err = os.Rename(replacement, p.Executable); err != nil {
-		_ = os.Rename(backup, p.Executable)
+		if restoreErr := os.Rename(backup, p.Executable); restoreErr != nil {
+			s.Close()
+			return fmt.Errorf("replacement failed: %v; previous executable restore failed: %w", err, restoreErr)
+		}
 		_ = finish("failed", err)
 		s.Close()
 		return err
@@ -156,31 +169,7 @@ func RunHelper(dir, id string) (result error) {
 	s.Close()
 	client, startErr := service.StartExecutable(absolute, p.Executable)
 	if startErr == nil {
-		transport := &http.Transport{Proxy: nil}
-		health := &http.Client{Timeout: 3 * time.Second, Transport: transport}
-		resp, e := health.Get("http://" + client.Instance.Address + "/readyz")
-		if e != nil {
-			startErr = fmt.Errorf("updated service readiness request failed: %w", e)
-		} else {
-			resp.Body.Close()
-			if resp.StatusCode != http.StatusOK {
-				startErr = fmt.Errorf("updated service readiness failed with HTTP %d", resp.StatusCode)
-			}
-		}
-		transport.CloseIdleConnections()
-	}
-	if startErr == nil {
-		var body []byte
-		body, startErr = client.Request("GET", "/api/status", nil)
-		if startErr == nil {
-			var info struct {
-				Version string `json:"version"`
-				DataDir string `json:"dataDir"`
-			}
-			if json.Unmarshal(body, &info) != nil || info.Version != p.Version || info.DataDir != absolute {
-				startErr = errors.New("updated service identity check failed")
-			}
-		}
+		startErr = checkService(client, absolute, p.Version)
 	}
 	if startErr == nil {
 		after, e := identity(absolute)
@@ -208,8 +197,12 @@ func RunHelper(dir, id string) (result error) {
 		return err
 	}
 	state.Phase = "rollback"
+	state.RecoveryPending = true
 	state.ChangedAt = time.Now().UTC()
-	_ = s.WriteJSON("updates/state.json", state)
+	if err = s.WriteJSON("updates/state.json", state); err != nil {
+		s.Close()
+		return err
+	}
 	failed := p.Executable + ".failed-" + id
 	if err = os.Rename(p.Executable, failed); err != nil {
 		s.Close()
@@ -225,10 +218,53 @@ func RunHelper(dir, id string) (result error) {
 		return err
 	}
 	_ = os.Remove(failed)
-	_ = finish("rolled_back", fmt.Errorf("new service failed health checks: %v; previous executable restored", startErr))
 	s.Close()
-	if _, err = service.StartExecutable(absolute, p.Executable); err != nil {
+	if hash, e := digestFile(p.Executable); e != nil || hash != p.OldHash {
+		return errors.New("restored executable hash mismatch")
+	}
+	client, err = service.StartExecutable(absolute, p.Executable)
+	if err != nil {
 		return fmt.Errorf("rollback restored executable but service restart failed: %w", err)
+	}
+	if err = checkService(client, absolute, p.OldVersion); err != nil {
+		return fmt.Errorf("rollback readiness failed: %w", err)
+	}
+	after, err := identity(absolute)
+	if err != nil || !persistentIdentityMatches(p.Identity, after, backupState, absolute) {
+		return errors.New("rollback configuration verification failed")
+	}
+	s = &store.Store{Dir: absolute}
+	state.RecoveryPending = false
+	return finish("rolled_back", fmt.Errorf("new service failed health checks: %v; previous executable and service restored", startErr))
+}
+
+func backupStatePath(dir, id string) string { return filepath.Join(dir, "updates", id, "backup") }
+
+func checkService(client *service.Client, dir, version string) error {
+	transport := &http.Transport{Proxy: nil}
+	defer transport.CloseIdleConnections()
+	health := &http.Client{Timeout: 3 * time.Second, Transport: transport}
+	resp, err := health.Get("http://" + client.Instance.Address + "/readyz")
+	if err != nil {
+		return fmt.Errorf("service readiness request failed: %w", err)
+	}
+	defer resp.Body.Close()
+	var ready struct {
+		Ready bool `json:"ready"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&ready) != nil || !ready.Ready {
+		return errors.New("service is not ready")
+	}
+	body, err := client.Request("GET", "/api/status", nil)
+	if err != nil {
+		return err
+	}
+	var info struct {
+		Version string `json:"version"`
+		DataDir string `json:"dataDir"`
+	}
+	if json.Unmarshal(body, &info) != nil || info.Version != version || info.DataDir != dir {
+		return errors.New("service identity check failed")
 	}
 	return nil
 }

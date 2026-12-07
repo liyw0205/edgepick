@@ -183,7 +183,7 @@ func run(target, output, check string) error {
 }
 
 func licenseFiles() (map[string]string, error) {
-	out := map[string]string{"licenses/Go-LICENSE": "licenses/Go-LICENSE"}
+	out := map[string]string{"licenses/Go-LICENSE": "licenses/Go-LICENSE", "licenses/CFPanel-MIT.txt": "licenses/CFPanel-MIT.txt"}
 	data, err := exec.Command("go", "list", "-m", "-json", "all").Output()
 	if err != nil {
 		return nil, err

@@ -40,7 +40,7 @@ func updateCommand(dir string, args []string) error {
 		return err
 	}
 	if args[0] == "test" {
-		data, err := c.Request("POST", "/api/update/sources/test", updater.Settings{Source: *source})
+		data, err := c.Request("POST", "/api/update/sources/test", map[string]string{"source": *source, "version": *tag})
 		if err == nil {
 			pretty(data)
 		}

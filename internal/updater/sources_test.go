@@ -101,7 +101,7 @@ func TestMetadataAlwaysUsesDirect(t *testing.T) {
 
 func TestSourceProbeOnlyMeasuresHeaderLatency(t *testing.T) {
 	calls := 0
-	source := Source{Client: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+	source := Source{ProbeURL: "https://github.com/" + Repository + "/releases/download/v0.2.0/edgepick-linux-amd64.zip", Client: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		calls++
 		if r.Method != http.MethodHead || r.URL.Host != "gh-proxy.com" || strings.Contains(r.URL.Path, "api.github.com") {
 			t.Fatalf("unexpected latency probe: %s %s", r.Method, r.URL)
@@ -119,7 +119,7 @@ func TestSourceProbeOnlyMeasuresHeaderLatency(t *testing.T) {
 }
 
 func TestSourceProbeHardTimeout(t *testing.T) {
-	source := Source{Client: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+	source := Source{ProbeURL: "https://github.com/" + Repository + "/releases/download/v0.2.0/edgepick-linux-amd64.zip", Client: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		deadline, ok := r.Context().Deadline()
 		if !ok || time.Until(deadline) > 10*time.Second {
 			t.Fatal("latency probe has no 10000ms deadline")
@@ -131,6 +131,33 @@ func TestSourceProbeHardTimeout(t *testing.T) {
 	result := source.Test(context.Background(), Settings{})
 	if result.OK || !result.TimedOut || result.LatencyMs != 10000 || time.Since(start) > 11*time.Second {
 		t.Fatalf("probe exceeded hard timeout: %+v elapsed=%s", result, time.Since(start))
+	}
+}
+
+func TestProbeUsesSelectedVersionAndPlatform(t *testing.T) {
+	s, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	m, _ := Open(s, "v0.1.0", "linux-arm64")
+	var requests []string
+	m.Source.Client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		requests = append(requests, r.Method+" "+r.URL.String())
+		if r.URL.Host == "api.github.com" {
+			if r.URL.Path != "/repos/"+Repository+"/releases/tags/v0.3.0" {
+				t.Fatal("wrong metadata", r.URL)
+			}
+			return response(r, `{"tag_name":"v0.3.0","assets":[{"name":"edgepick-linux-arm64.zip","browser_download_url":"https://github.com/liyw0205/edgepick/releases/download/v0.3.0/edgepick-linux-arm64.zip"}]}`, 200), nil
+		}
+		if r.Method != "HEAD" || r.URL.String() != "https://ghfast.top/https://github.com/"+Repository+"/releases/download/v0.3.0/edgepick-linux-arm64.zip" {
+			t.Fatal("wrong probe", r.Method, r.URL)
+		}
+		return response(r, "", 200), nil
+	})}
+	result := m.TestSource(t.Context(), "v0.3.0", Settings{Source: "ghfast"})
+	if !result.OK || result.Version != "v0.3.0" || result.Target != "linux-arm64" || len(requests) != 2 {
+		t.Fatalf("wrong probe result: %+v %v", result, requests)
 	}
 }
 

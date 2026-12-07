@@ -2,6 +2,8 @@
 
 EdgePick 为独立实现。CFData-WEB 和 Sub-Store 仅作为功能行为的参考，本项目不包含这两个项目的应用源代码。
 
+更新检测缓存及重启轮询参考并改编自同作者 MIT 项目 CFPanel（728a46d、bb37e0a）。版权与许可原文保存在 `licenses/CFPanel-MIT.txt`，并随发行包提供；其余功能沿用 EdgePick 架构。
+
 运行时依赖的版本及校验信息记录在 `go.sum` 和 `web/package-lock.json` 中：
 
 | 组件 | 许可证 | 来源 |
