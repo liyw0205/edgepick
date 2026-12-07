@@ -144,7 +144,7 @@ func (s *Server) taskAPI(w http.ResponseWriter, r *http.Request) bool {
 		if end > len(results) {
 			end = len(results)
 		}
-		respond(w, 200, map[string]any{"items": results[offset:end], "total": len(results), "snapshot": map[string]any{"runId": snapshot.RunID, "profileId": snapshot.ProfileID, "finishedAt": snapshot.FinishedAt, "warnings": snapshot.Warnings}, "history": s.App.Jobs.History(profile)})
+		respond(w, 200, map[string]any{"items": results[offset:end], "total": len(results), "snapshot": map[string]any{"runId": snapshot.RunID, "profileId": snapshot.ProfileID, "configRevision": snapshot.ConfigRevision, "startedAt": snapshot.StartedAt, "finishedAt": snapshot.FinishedAt, "warnings": snapshot.Warnings, "sortMetric": snapshot.SortMetric, "parameters": snapshot.Parameters}, "history": s.App.Jobs.History(profile)})
 		return true
 	case path == "/api/results/export" && r.Method == "GET":
 		profile := r.URL.Query().Get("profile")
@@ -165,9 +165,9 @@ func (s *Server) taskAPI(w http.ResponseWriter, r *http.Request) bool {
 			w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 			w.Header().Set("Content-Disposition", `attachment; filename="results.csv"`)
 			writer := csv.NewWriter(w)
-			_ = writer.Write([]string{"ip", "port", "scheme", "tcpMeanMs", "lossPercent", "colo", "region", "source", "traceVerified", "wsVerified"})
+			_ = writer.Write([]string{"ip", "port", "scheme", "tcpMeanMs", "lossPercent", "colo", "region", "source", "traceVerified", "wsVerified", "ttfbMeanMs", "totalMeanMs", "sortMetric", "runId"})
 			for _, result := range snapshot.Results {
-				_ = writer.Write([]string{result.IP.String(), strconv.Itoa(result.Port), result.Scheme, fmt.Sprintf("%.3f", result.TCPMeanMs), fmt.Sprintf("%.2f", result.LossPercent), result.Colo, result.Region, result.Source, strconv.FormatBool(result.TraceVerified), strconv.FormatBool(result.WSVerified)})
+				_ = writer.Write([]string{result.IP.String(), strconv.Itoa(result.Port), result.Scheme, fmt.Sprintf("%.3f", result.TCPMeanMs), fmt.Sprintf("%.2f", result.LossPercent), result.Colo, result.Region, result.Source, strconv.FormatBool(result.TraceVerified), strconv.FormatBool(result.WSVerified), fmt.Sprintf("%.3f", result.TTFBMeanMs), fmt.Sprintf("%.3f", result.TotalMeanMs), snapshot.SortMetric, snapshot.RunID})
 			}
 			writer.Flush()
 		case "", "txt":

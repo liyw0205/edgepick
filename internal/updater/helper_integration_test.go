@@ -201,6 +201,7 @@ func TestHelperReplacementAndMigrationRollback(t *testing.T) {
 				t.Fatal(err)
 			}
 			snapshot := model.Snapshot{RunID: "fixture", ProfileID: "official", Results: []model.Result{{Candidate: model.Candidate{IP: mustIP(), Port: 443, Scheme: "https"}, TraceVerified: true, TCPMeanMs: 10}}}
+			snapshot.SortMetric = "tcpMeanMs"
 			_ = a.Store.WriteJSON("results/official/fixture/snapshot.json", snapshot)
 			_ = a.Store.WriteJSON("state/official-current.json", map[string]string{"runId": "fixture"})
 			a.Subscriptions.Verify = func(context.Context, model.Candidate, config.Optimization, config.Edgetunnel) error { return nil }

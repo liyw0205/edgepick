@@ -38,7 +38,9 @@ func TestGenerationPreservesOptimizationExport(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				m, err := Open(s, func(string, string) (model.Snapshot, error) { return model.Snapshot{Results: results}, nil })
+				m, err := Open(s, func(string, string) (model.Snapshot, error) {
+					return model.Snapshot{SortMetric: "tcpMeanMs", Results: results}, nil
+				})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -130,7 +132,9 @@ func TestPublicationRotationAndFailurePreservesRevision(t *testing.T) {
 	}
 	defer s.Close()
 	results := []model.Result{{Candidate: model.Candidate{IP: netip.MustParseAddr("192.0.2.1"), Port: 443, Scheme: "https"}, TraceVerified: true, TCPMeanMs: 5}, {Candidate: model.Candidate{IP: netip.MustParseAddr("192.0.2.1"), Port: 8443, Scheme: "https"}, TraceVerified: true, TCPMeanMs: 3}, {Candidate: model.Candidate{IP: netip.MustParseAddr("2001:db8::1"), Port: 80, Scheme: "http"}, TraceVerified: true, TCPMeanMs: 4}}
-	m, err := Open(s, func(string, string) (model.Snapshot, error) { return model.Snapshot{Results: results}, nil })
+	m, err := Open(s, func(string, string) (model.Snapshot, error) {
+		return model.Snapshot{SortMetric: "tcpMeanMs", Results: results}, nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

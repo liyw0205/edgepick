@@ -23,6 +23,9 @@ func (m *Manager) Settings() []Schedule {
 		items[i].LastAt = nil
 		items[i].LastJob = ""
 		items[i].LastError = ""
+		items[i].LastTrigger = ""
+		items[i].LastManual = false
+		items[i].LastExecution = nil
 	}
 	return items
 }
@@ -36,7 +39,7 @@ func ValidateSettings(items []Schedule, now time.Time) error {
 		if err := validateSettings(s, now); err != nil {
 			return err
 		}
-		if seen[s.ID] || s.Revision < 1 || s.Revision == math.MaxInt64 || !s.NextAt.IsZero() || s.LastAt != nil || s.LastJob != "" || s.LastError != "" {
+		if seen[s.ID] || s.Revision < 1 || s.Revision == math.MaxInt64 || !s.NextAt.IsZero() || s.LastAt != nil || s.LastJob != "" || s.LastError != "" || s.LastTrigger != "" || s.LastManual || s.LastExecution != nil {
 			return errors.New("invalid schedule backup state or duplicate ID")
 		}
 		seen[s.ID] = true

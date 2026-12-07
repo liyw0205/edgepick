@@ -174,6 +174,7 @@ func run(archive string) (result error) {
 	_ = os.MkdirAll(results, 0700)
 	_ = os.MkdirAll(filepath.Join(dataDir, "state"), 0700)
 	snapshot := map[string]any{"runId": "fixture", "profileId": "official", "results": []any{map[string]any{"ip": "192.0.2.1", "port": 443, "scheme": "https", "traceVerified": true, "tcpMeanMs": 10, "colo": "HKG"}}}
+	snapshot["sortMetric"] = "tcpMeanMs"
 	b, _ := json.Marshal(snapshot)
 	if err = os.WriteFile(filepath.Join(results, "snapshot.json"), b, 0600); err != nil {
 		return err

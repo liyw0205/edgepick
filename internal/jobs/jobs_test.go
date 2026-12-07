@@ -72,6 +72,9 @@ func TestTaskSnapshotsConflictsAndFailurePreservation(t *testing.T) {
 	if err != nil || snapshot.RunID != j.ID || len(snapshot.Results) != 2 {
 		t.Fatal("snapshot missing")
 	}
+	if snapshot.SortMetric != c.Optimization.SortMetric || snapshot.Parameters == nil || snapshot.Parameters.Optimization != c.Optimization || snapshot.Parameters.Profile.Family != p.Family {
+		t.Fatalf("snapshot parameters missing: %+v", snapshot.Parameters)
+	}
 	m.Probe = func(context.Context, model.Candidate, config.Optimization) (model.Result, error) {
 		return model.Result{}, errors.New("failed")
 	}

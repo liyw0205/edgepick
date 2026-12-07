@@ -5,6 +5,8 @@ import (
 	"net/netip"
 	"strconv"
 	"time"
+
+	"github.com/liyw0205/edgepick/internal/config"
 )
 
 type Candidate struct {
@@ -50,13 +52,21 @@ func (r Result) LatencyMeanMs() float64 {
 }
 
 type Snapshot struct {
-	RunID          string    `json:"runId"`
-	ProfileID      string    `json:"profileId"`
-	ConfigRevision int64     `json:"configRevision"`
-	StartedAt      time.Time `json:"startedAt"`
-	FinishedAt     time.Time `json:"finishedAt"`
-	Seed           int64     `json:"seed"`
-	Total          int       `json:"total"`
-	Results        []Result  `json:"results"`
-	Warnings       []string  `json:"warnings"`
+	RunID          string         `json:"runId"`
+	ProfileID      string         `json:"profileId"`
+	ConfigRevision int64          `json:"configRevision"`
+	StartedAt      time.Time      `json:"startedAt"`
+	FinishedAt     time.Time      `json:"finishedAt"`
+	Seed           int64          `json:"seed"`
+	Total          int            `json:"total"`
+	Results        []Result       `json:"results"`
+	Warnings       []string       `json:"warnings"`
+	SortMetric     string         `json:"sortMetric,omitempty"`
+	Parameters     *RunParameters `json:"parameters,omitempty"`
+}
+
+// Only test parameters belong in snapshots; credentials and source URLs do not.
+type RunParameters struct {
+	Optimization config.Optimization `json:"optimization"`
+	Profile      config.Profile      `json:"profile"`
 }

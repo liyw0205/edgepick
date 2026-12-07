@@ -118,18 +118,44 @@ func open(dir, version string, runScheduler bool, target ...string) (*App, error
 		}
 		return nil
 	}
-	a.Jobs.OnPublish = func(ctx context.Context, c config.Config, profile string) error {
+	a.Jobs.OnPublish = func(ctx context.Context, c config.Config, profile string, report func([]jobs.PublicationItem) error) ([]jobs.PublicationItem, error) {
+		items := []jobs.PublicationItem{}
 		for _, sub := range a.Subscriptions.List() {
 			for _, p := range sub.ProfileIDs {
 				if p == profile {
-					if _, err := a.Subscriptions.Generate(ctx, c, sub.ID); err != nil {
-						return err
-					}
+					items = append(items, jobs.PublicationItem{SubscriptionID: sub.ID, Name: sub.Name, State: "pending"})
 					break
 				}
 			}
 		}
-		return nil
+		if err := report(items); err != nil {
+			return items, err
+		}
+		for i := range items {
+			if ctx.Err() != nil {
+				items[i].State = "not_run"
+				continue
+			}
+			items[i].State = "running"
+			if err := report(items); err != nil {
+				return items, err
+			}
+			publication, err := a.Subscriptions.Generate(ctx, c, items[i].SubscriptionID)
+			if err != nil {
+				items[i].State = "failed"
+				items[i].Error = err.Error()
+				if errors.Is(err, context.Canceled) {
+					items[i].State = "cancelled"
+				}
+			} else {
+				items[i].State = "succeeded"
+				items[i].PublicationID = publication.CurrentRevision
+			}
+			if err := report(items); err != nil {
+				return items, err
+			}
+		}
+		return items, nil
 	}
 	a.Scheduler, err = scheduler.Open(s, a.Config, a.Jobs.StartKey)
 	if err != nil {
@@ -137,6 +163,7 @@ func open(dir, version string, runScheduler bool, target ...string) (*App, error
 		return nil, err
 	}
 	a.Scheduler.Paused = a.Maintenance
+	a.Scheduler.GetJob = a.Jobs.Get
 	if runScheduler {
 		a.Scheduler.Run()
 	}

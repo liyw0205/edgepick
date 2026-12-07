@@ -25,7 +25,7 @@ func TestNameTemplatesAndPublicationNodeDetails(t *testing.T) {
 		"relay":    {{Candidate: model.Candidate{IP: netip.MustParseAddr("2001:db8::1"), Port: 8443, Scheme: "https"}, Colo: "NRT", TCPMeanMs: 20, ProxyMeanMs: 6.789, TraceVerified: true}},
 	}
 	m, err := Open(s, func(profile, run string) (model.Snapshot, error) {
-		return model.Snapshot{Results: byProfile[profile]}, nil
+		return model.Snapshot{SortMetric: "tcpMeanMs", Results: byProfile[profile]}, nil
 	})
 	if err != nil {
 		t.Fatal(err)

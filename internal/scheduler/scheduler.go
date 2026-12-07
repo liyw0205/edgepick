@@ -32,6 +32,9 @@ type Schedule struct {
 	LastAt          *time.Time `json:"lastAt,omitempty"`
 	LastJob         string     `json:"lastJob,omitempty"`
 	LastError       string     `json:"lastError,omitempty"`
+	LastTrigger     string     `json:"lastTrigger,omitempty"`
+	LastManual      bool       `json:"lastManual,omitempty"`
+	LastExecution   *jobs.Job  `json:"lastExecution,omitempty"`
 }
 type Manager struct {
 	mu       sync.Mutex
@@ -39,6 +42,7 @@ type Manager struct {
 	items    []Schedule
 	Config   func() config.Config
 	StartJob func(config.Config, string, bool, string) (jobs.Job, error)
+	GetJob   func(string) (jobs.Job, bool)
 	Now      func() time.Time
 	Paused   func() bool
 	stop     chan struct{}
@@ -126,25 +130,52 @@ func (m *Manager) Close()         { m.once.Do(func() { close(m.stop) }); m.wg.Wa
 func (m *Manager) persist() error { return m.store.WriteJSON("state/schedules.json", m.items) }
 func (m *Manager) List() []Schedule {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	return append([]Schedule{}, m.items...)
+	items := append([]Schedule{}, m.items...)
+	m.mu.Unlock()
+	for i := range items {
+		s := &items[i]
+		if s.LastAt != nil {
+			at := *s.LastAt
+			s.LastAt = &at
+		}
+		if s.LastJob == "" {
+			continue
+		}
+		j := jobs.Job{ID: s.LastJob, State: "expired"}
+		if m.GetJob != nil {
+			if found, ok := m.GetJob(s.LastJob); ok {
+				j = found
+			}
+		}
+		s.LastExecution = &j
+	}
+	return items
 }
 func (m *Manager) RunNow(id string) (jobs.Job, error) {
 	m.mu.Lock()
-	var item Schedule
-	found := false
-	for _, s := range m.items {
+	defer m.mu.Unlock()
+	for i, s := range m.items {
 		if s.ID == id {
-			item = s
-			found = true
-			break
+			j, err := m.StartJob(m.Config(), s.ProfileID, s.Publish, "")
+			m.items[i].record(m.Now().UTC(), j, err, true)
+			if persistErr := m.persist(); persistErr != nil {
+				return j, fmt.Errorf("cannot persist manual schedule execution: %w", persistErr)
+			}
+			return j, err
 		}
 	}
-	m.mu.Unlock()
-	if !found {
-		return jobs.Job{}, os.ErrNotExist
+	return jobs.Job{}, os.ErrNotExist
+}
+
+func (s *Schedule) record(at time.Time, j jobs.Job, err error, manual bool) {
+	s.LastAt, s.LastJob, s.LastError = &at, j.ID, ""
+	s.LastManual, s.LastTrigger, s.LastExecution = manual, "started", nil
+	if err != nil {
+		s.LastTrigger, s.LastError = "failed", err.Error()
+		if errors.Is(err, jobs.ErrBusy) {
+			s.LastTrigger = "skipped"
+		}
 	}
-	return m.StartJob(m.Config(), item.ProfileID, item.Publish, "")
 }
 func (m *Manager) Save(s Schedule, create bool) (Schedule, error) {
 	if err := validateSettings(s, m.Now()); err != nil {
@@ -168,6 +199,9 @@ func (m *Manager) Save(s Schedule, create bool) (Schedule, error) {
 		s.LastAt = old.LastAt
 		s.LastJob = old.LastJob
 		s.LastError = old.LastError
+		s.LastTrigger = old.LastTrigger
+		s.LastManual = old.LastManual
+		s.LastExecution = nil
 		m.items[i] = s
 		if err = m.persist(); err != nil {
 			m.items[i] = old
@@ -185,6 +219,9 @@ func (m *Manager) Save(s Schedule, create bool) (Schedule, error) {
 	s.LastAt = nil
 	s.LastJob = ""
 	s.LastError = ""
+	s.LastTrigger = ""
+	s.LastManual = false
+	s.LastExecution = nil
 	m.items = append(m.items, s)
 	if err = m.persist(); err != nil {
 		m.items = m.items[:len(m.items)-1]
@@ -221,22 +258,13 @@ func (m *Manager) Tick() {
 			continue
 		}
 		j, err := m.StartJob(m.Config(), s.ProfileID, s.Publish, "schedule:"+s.ID+":"+s.NextAt.Format(time.RFC3339Nano))
+		m.items[i].record(now, j, err, false)
 		next, nextErr := Next(s, now)
 		if nextErr != nil {
 			m.items[i].Enabled = false
 			m.items[i].LastError = nextErr.Error()
 		} else {
 			m.items[i].NextAt = next
-			m.items[i].LastAt = &now
-			m.items[i].LastJob = j.ID
-			m.items[i].LastError = ""
-			if err != nil {
-				if errors.Is(err, jobs.ErrBusy) {
-					m.items[i].LastError = "skipped: another optimization is running"
-				} else {
-					m.items[i].LastError = err.Error()
-				}
-			}
 		}
 		if err := m.persist(); err != nil {
 			m.items[i] = s

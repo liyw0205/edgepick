@@ -25,6 +25,7 @@ test.beforeEach(async ({ page }) => {
     if (path === 'service/autostart') return json({supported:true,installed:true,enabled:false,active:true,scope:'system'})
     if (path.startsWith('results')) return json({ items: [{ip:'2001:db8:1234:5678:abcd:ef12:3456:789a',port:8443,scheme:'https',tcpMeanMs:20,ttfbMeanMs:32.5,totalMeanMs:40,lossPercent:0,colo:'HKG',region:'中国香港',source:'official',wsVerified:true}], history: [], total: 1 })
     if (path === 'subscriptions') return json({ items: [{ id: 'official', name: 'EdgePick official', profileIds: ['official'], family: 'dual', scheme: 'all', nodeLimit: 50, revision: 1, nodeCount: 0, currentRevision: '' }] })
+    if (path.endsWith('/publication')) return json({id:'published',sortMetric:'',sources:[]})
     if (path === 'clients') return json({ items: [] })
     if (path === 'sources') return json({ items: [] })
     if (path === 'schedules') return json({ items: [] })
@@ -189,8 +190,9 @@ for (const width of [320,390,1440]) {
   })
 }
 
-test('source editor keeps failures visible and success follows the viewport', async ({page}, testInfo) => {
-  await page.setViewportSize({width: 390, height: 460})
+for (const width of [320, 390, 1440]) {
+test(`source editor keeps failures visible and success follows the viewport at ${width}px`, async ({page}, testInfo) => {
+  await page.setViewportSize({width, height: 460})
   const sources = Array.from({length: 14}, (_, i) => ({
     id: 'fixture-' + i, name: '中转来源 ' + i, kind: 'text', url: '', enabled: true
   }))
@@ -208,12 +210,15 @@ test('source editor keeps failures visible and success follows the viewport', as
   await page.getByLabel('Token', {exact:true}).fill('fixture8')
   await page.getByLabel('确认 Token').fill('fixture8')
   await page.getByRole('button', {name:'保存并进入'}).click()
+  // The asynchronous release reminder changes the page height independently of the dialog.
+  await expect(page.getByRole('complementary', {name:'版本更新提醒'})).toBeVisible()
 
   const opener = page.getByRole('button', {name:'添加来源', exact:true})
   await expect(opener).toBeVisible()
   const height = await page.evaluate(() => document.documentElement.scrollHeight)
   await opener.click()
   const dialog = page.getByRole('dialog', {name:'添加中转来源'})
+  await expect(dialog).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(height)
   await dialog.getByLabel('名称').fill('来源草稿')
   await dialog.getByRole('button', {name:'添加来源'}).click()
@@ -232,6 +237,7 @@ test('source editor keeps failures visible and success follows the viewport', as
   await page.getByRole('button', {name:'关闭提示'}).click()
   await expect(page.getByRole('status')).toHaveCount(0)
 })
+}
 
 test('subscription links require successful first publication and preserve later snapshots', async ({page}) => {
   const item = {id:'official', name:'EdgePick official', profileIds:['official'], family:'dual', scheme:'all', nodeLimit:50, nodeCount:0, currentRevision:''}

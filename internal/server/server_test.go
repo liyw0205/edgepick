@@ -176,6 +176,7 @@ func TestSubscriptionProtocolRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	snapshot := model.Snapshot{RunID: "fixture", ProfileID: "official", Results: []model.Result{{Candidate: model.Candidate{IP: netip.MustParseAddr("2001:db8::1"), Port: 8443, Scheme: "https"}, Colo: "HKG", TraceVerified: true, TCPMeanMs: 10}}}
+	snapshot.SortMetric = "tcpMeanMs"
 	if err = a.Store.WriteJSON("results/official/fixture/snapshot.json", snapshot); err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +194,7 @@ func TestSubscriptionProtocolRoutes(t *testing.T) {
 	u, _ := url.Parse(links["sub"])
 	key := u.Query().Get("token")
 	h := New(a, fstest.MapFS{"index.html": {Data: []byte("EdgePick")}})
-	for _, path := range []string{"/api/results?profile=official", "/api/subscriptions/official/nodes", "/api/update/sources"} {
+	for _, path := range []string{"/api/results?profile=official", "/api/subscriptions/official/nodes", "/api/subscriptions/official/publication", "/api/update/sources"} {
 		r := httptest.NewRequest("GET", path, nil)
 		r.RemoteAddr = "127.0.0.1:1234"
 		r.Header.Set("X-EdgePick-Control", a.ControlKey)
@@ -205,7 +206,12 @@ func TestSubscriptionProtocolRoutes(t *testing.T) {
 		if strings.Contains(w.Body.String(), c.Edgetunnel.UUID) {
 			t.Fatal("management details leaked UUID")
 		}
-		if path != "/api/update/sources" && (!strings.Contains(w.Body.String(), "中国香港") || !strings.Contains(w.Body.String(), `"source":"official"`)) {
+		if path == "/api/subscriptions/official/publication" {
+			var info map[string]json.RawMessage
+			if err := json.Unmarshal(w.Body.Bytes(), &info); err != nil || len(info) != 4 || info["sources"] == nil || info["sortMetric"] == nil || strings.Contains(w.Body.String(), key) {
+				t.Fatalf("unsafe or incomplete publication metadata: %s", w.Body)
+			}
+		} else if path != "/api/update/sources" && (!strings.Contains(w.Body.String(), "中国香港") || !strings.Contains(w.Body.String(), `"source":"official"`)) {
 			t.Fatalf("missing localized metadata: %s", w.Body)
 		}
 	}

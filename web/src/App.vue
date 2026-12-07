@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { Activity, Archive, ArrowRight, CalendarClock, Database, Eye, EyeOff, FileText, Globe, HardDrive, KeyRound, LayoutDashboard, Link, LogOut, Menu, RefreshCw, Save, Settings, ShieldCheck, X, Zap } from '@lucide/vue'
 import { api, setCSRF } from './api'
 import { notify, reportError, dismissToast } from './feedback'
+import { jobState } from './jobState'
 import ToastHost from './components/ToastHost.vue'
 import Optimize from './components/Optimize.vue'
 import Results from './components/Results.vue'
@@ -72,8 +73,9 @@ watch(jobs,(next,previous)=>{
   for(const job of next){
     const old=previous.find(item=>item.id===job.id)
     if(!old||old.state!=='running'||job.state==='running')continue
-    if(job.error)reportError(`优选任务${job.state==='failed'?'失败':'结束'}：${job.error}`)
-    else notify(job.state==='succeeded'?'优选任务已完成':job.state==='cancelled'?'优选任务已取消':'优选任务已结束')
+    const message=`优选任务${jobState(job.state)}${job.resultsSaved?'，IP 已保存':''}`
+    if(job.error)reportError(`${message}：${job.error}`)
+    else notify(message)
   }
 })
 onUnmounted(()=>{events?.close();checks.cancel();clearInterval(checkTimer);document.removeEventListener('visibilitychange',syncChecks);window.removeEventListener('popstate',restorePage)})
@@ -139,7 +141,7 @@ onMounted(()=>{restorePage();window.addEventListener('popstate',restorePage);ini
           <div class="summary"><div><span>当前模式</span><strong>{{status.activeProfile==='official'?'官方优选':'中转优选'}}</strong></div><div><span>监听端口</span><strong>{{status.port}}</strong></div><div><span>运行版本</span><strong>{{status.version}}</strong></div></div>
           <section class="section"><div class="section-title"><h2>优选结果</h2><button class="primary" @click="page='optimize'"><Zap :size="17"/>优选 IP</button></div><dl class="details"><div><dt>最低 TCP 延迟</dt><dd>{{overview.bestTCPMeanMs===undefined?'尚无结果':overview.bestTCPMeanMs.toFixed(2)+' ms'}}</dd></div><div><dt>有效 IP 数</dt><dd>{{overview.resultCount||0}}</dd></div><div><dt>最近成功</dt><dd>{{overview.finishedAt?new Date(overview.finishedAt).toLocaleString():'尚无结果'}}</dd></div><div><dt>下次计划</dt><dd>{{overview.nextAt?new Date(overview.nextAt).toLocaleString():'暂无计划'}}</dd></div></dl></section>
           <section class="section"><h2>运行配置</h2><dl class="details"><div><dt>HOST</dt><dd>{{config.edgetunnel.host||'未配置'}}</dd></div><div><dt>UUID</dt><dd>{{config.uuidConfigured?'已配置':'未配置'}}</dd></div><div><dt>数据目录</dt><dd class="mono">{{status.dataDir}}</dd></div><div><dt>启动时间</dt><dd>{{new Date(status.startedAt).toLocaleString()}}</dd></div></dl><button class="quiet" @click="page='settings'"><Settings :size="17"/>修改配置</button></section>
-          <section class="section"><div class="section-title"><h2>最近任务</h2><button @click="page='logs'"><FileText :size="17"/>查看日志</button></div><p v-if="jobs.length===0" class="empty">尚无优选任务</p><article v-for="job in jobs.slice(0,5)" :key="job.id" class="job-row"><strong>{{job.profileId==='official'?'官方优选':'中转优选'}} · {{job.state}}</strong><small>{{new Date(job.startedAt).toLocaleString()}} · 通过 {{job.progress.passed}} / {{job.progress.total}}</small></article></section>
+          <section class="section"><div class="section-title"><h2>最近任务</h2><button @click="page='logs'"><FileText :size="17"/>查看日志</button></div><p v-if="jobs.length===0" class="empty">尚无优选任务</p><article v-for="job in jobs.slice(0,5)" :key="job.id" class="job-row"><strong>{{job.profileId==='official'?'官方优选':'中转优选'}} · {{jobState(job.state)}}</strong><small>{{new Date(job.startedAt).toLocaleString()}} · 通过 {{job.progress.passed}} / {{job.progress.total}}</small></article></section>
         </template>
         <Optimize v-if="page==='optimize'&&config" :config="config" :jobs="jobs" @updated="config=$event"/>
         <Results v-if="page==='results'&&config" :profile="config.optimization.activeProfile" :job-revision="jobRevision"/>

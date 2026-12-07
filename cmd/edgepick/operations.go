@@ -111,7 +111,10 @@ func operation(dir string, args []string) error {
 					}
 					pretty(data)
 					if job.State != "succeeded" {
-						return errors.New(job.Error)
+						if job.Error != "" {
+							return errors.New(job.Error)
+						}
+						return fmt.Errorf("optimization ended with state %s", job.State)
 					}
 					return nil
 				}

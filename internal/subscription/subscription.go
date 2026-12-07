@@ -18,6 +18,7 @@ import (
 
 	"github.com/liyw0205/edgepick/internal/config"
 	"github.com/liyw0205/edgepick/internal/model"
+	"github.com/liyw0205/edgepick/internal/optimizer"
 	"github.com/liyw0205/edgepick/internal/probe"
 	"github.com/liyw0205/edgepick/internal/region"
 	"github.com/liyw0205/edgepick/internal/store"
@@ -31,6 +32,7 @@ type Subscription struct {
 	Family          string     `json:"family"`
 	Scheme          string     `json:"scheme"`
 	NodeLimit       int        `json:"nodeLimit"`
+	SortMetric      string     `json:"sortMetric,omitempty"`
 	Revision        int64      `json:"revision"`
 	CurrentRevision string     `json:"currentRevision"`
 	NodeCount       int        `json:"nodeCount"`
@@ -38,11 +40,21 @@ type Subscription struct {
 	Key             string     `json:"key,omitempty"`
 }
 type Publication struct {
-	ID             string            `json:"id"`
-	CreatedAt      time.Time         `json:"createdAt"`
-	ConfigRevision int64             `json:"configRevision"`
-	Nodes          []Node            `json:"nodes"`
-	Files          map[string][]byte `json:"files"`
+	ID                   string              `json:"id"`
+	CreatedAt            time.Time           `json:"createdAt"`
+	ConfigRevision       int64               `json:"configRevision"`
+	SubscriptionRevision int64               `json:"subscriptionRevision,omitempty"`
+	SortMetric           string              `json:"sortMetric,omitempty"`
+	Sources              []SnapshotReference `json:"sources,omitempty"`
+	Nodes                []Node              `json:"nodes"`
+	Files                map[string][]byte   `json:"files"`
+}
+type SnapshotReference struct {
+	ProfileID      string    `json:"profileId"`
+	RunID          string    `json:"runId"`
+	FinishedAt     time.Time `json:"finishedAt"`
+	SortMetric     string    `json:"sortMetric,omitempty"`
+	ConfigRevision int64     `json:"configRevision"`
 }
 type Manager struct {
 	mu         sync.Mutex
@@ -84,6 +96,9 @@ func Open(s *store.Store, results func(string, string) (model.Snapshot, error)) 
 }
 func (m *Manager) persist() error { return m.store.WriteJSON("state/subscriptions.json", m.items) }
 func cloneItem(s Subscription, secret bool) Subscription {
+	if s.SortMetric == "" {
+		s.SortMetric = "inherit"
+	}
 	if s.NameTemplate == "" {
 		s.NameTemplate = DefaultNameTemplate
 	}
@@ -103,6 +118,9 @@ func (m *Manager) List() []Subscription {
 	return out
 }
 func valid(s Subscription) error {
+	if s.SortMetric != "" && s.SortMetric != "inherit" && !optimizer.ValidMetric(s.SortMetric) {
+		return errors.New("invalid subscription sort metric")
+	}
 	if err := validateTemplate(s.NameTemplate); err != nil {
 		return err
 	}
@@ -288,10 +306,26 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (Sub
 		return s, os.ErrNotExist
 	}
 	var results []model.Result
+	var sources []SnapshotReference
+	metric := s.SortMetric
+	inherit := metric == "inherit" || metric == ""
+	if inherit {
+		metric = ""
+	}
 	for _, profile := range s.ProfileIDs {
 		snapshot, err := m.Results(profile, "")
 		if err != nil {
 			return s, fmt.Errorf("no saved results for %s", profile)
+		}
+		sources = append(sources, SnapshotReference{ProfileID: profile, RunID: snapshot.RunID, FinishedAt: snapshot.FinishedAt, SortMetric: snapshot.SortMetric, ConfigRevision: snapshot.ConfigRevision})
+		if inherit {
+			if !optimizer.ValidMetric(snapshot.SortMetric) {
+				return s, fmt.Errorf("saved results for %s have unknown sort metric; select an explicit subscription sort metric (TCP for legacy compatibility)", profile)
+			}
+			if metric != "" && metric != snapshot.SortMetric {
+				return s, errors.New("saved profiles use different sort metrics; select an explicit subscription sort metric")
+			}
+			metric = snapshot.SortMetric
 		}
 		for _, r := range snapshot.Results {
 			r.Source = profile
@@ -303,10 +337,7 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (Sub
 		}
 	}
 	sort.SliceStable(results, func(i, j int) bool {
-		if results[i].LatencyMeanMs() != results[j].LatencyMeanMs() {
-			return results[i].LatencyMeanMs() < results[j].LatencyMeanMs()
-		}
-		return results[i].Key() < results[j].Key()
+		return optimizer.Less(results[i], results[j], metric)
 	})
 	if c.Optimization.VerifyWSBeforePublish {
 		type verified struct {
@@ -369,6 +400,8 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (Sub
 		}
 		names[name] = true
 		nodes = append(nodes, Node{Name: name, Address: ip, Port: r.Port, UUID: c.Edgetunnel.UUID, TLS: r.Scheme == "https", ServerName: sni, Host: c.Edgetunnel.Host, Path: c.Edgetunnel.WSPath, Source: r.Source, Region: r.Region, Latency: r.LatencyMeanMs()})
+		nodes[len(nodes)-1].SortMetric = metric
+		nodes[len(nodes)-1].SortValue = optimizer.Metric(r, metric)
 		if len(nodes) >= s.NodeLimit {
 			break
 		}
@@ -378,6 +411,9 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (Sub
 	}
 	now := time.Now().UTC()
 	p := Publication{ID: now.Format("20060102T150405") + "-" + store.Secret()[:12], CreatedAt: now, ConfigRevision: c.Revision, Nodes: nodes, Files: map[string][]byte{}}
+	p.SubscriptionRevision = s.Revision
+	p.SortMetric = metric
+	p.Sources = sources
 	for _, format := range []string{"vless", "v2ray", "clash", "singbox"} {
 		data, _, err := Encode(nodes, format)
 		if err != nil {

@@ -87,20 +87,7 @@ func Metric(r model.Result, name string) float64 {
 func Rank(results []model.Result, metric string, limit, perRegionLimit int) []model.Result {
 	out := append([]model.Result(nil), results...)
 	sort.Slice(out, func(i, j int) bool {
-		a, b := out[i], out[j]
-		if x, y := Metric(a, metric), Metric(b, metric); x != y {
-			return x < y
-		}
-		if a.LossPercent != b.LossPercent {
-			return a.LossPercent < b.LossPercent
-		}
-		if n := a.IP.Compare(b.IP); n != 0 {
-			return n < 0
-		}
-		if a.Scheme != b.Scheme {
-			return a.Scheme < b.Scheme
-		}
-		return a.Port < b.Port
+		return Less(out[i], out[j], metric)
 	})
 	seen := map[string]bool{}
 	regions := map[string]int{}
@@ -125,4 +112,24 @@ func Rank(results []model.Result, metric string, limit, perRegionLimit int) []mo
 		}
 	}
 	return ranked
+}
+
+func ValidMetric(metric string) bool {
+	return metric == "tcpMeanMs" || metric == "ttfbMeanMs" || metric == "totalMeanMs"
+}
+
+func Less(a, b model.Result, metric string) bool {
+	if x, y := Metric(a, metric), Metric(b, metric); x != y {
+		return x < y
+	}
+	if a.LossPercent != b.LossPercent {
+		return a.LossPercent < b.LossPercent
+	}
+	if n := a.IP.Compare(b.IP); n != 0 {
+		return n < 0
+	}
+	if a.Scheme != b.Scheme {
+		return a.Scheme < b.Scheme
+	}
+	return a.Port < b.Port
 }

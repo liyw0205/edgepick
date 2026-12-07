@@ -13,7 +13,7 @@ import (
 
 const DefaultNameTemplate = "{name}#{region}#{source}#{ip}#{latency}"
 
-var nameTokens = map[string]bool{"source": true, "name": true, "region": true, "ip": true, "latency": true, "port": true, "index": true}
+var nameTokens = map[string]bool{"source": true, "name": true, "region": true, "ip": true, "latency": true, "tcp": true, "ttfb": true, "total": true, "port": true, "index": true}
 
 func validateTemplate(template string) error {
 	if len(template) > 512 || template != "" && strings.TrimSpace(template) == "" || strings.IndexFunc(template, unicode.IsControl) >= 0 {
@@ -29,7 +29,7 @@ func validateTemplate(template string) error {
 		}
 		end := strings.IndexByte(rest[i:], '}')
 		if end < 0 || !nameTokens[rest[i+1:i+end]] {
-			return errors.New("unknown node name placeholder; use source, name, region, ip, latency, port or index")
+			return errors.New("unknown node name placeholder; use source, name, region, ip, latency, tcp, ttfb, total, port or index")
 		}
 		rest = rest[i+end+1:]
 	}
@@ -44,6 +44,7 @@ func nodeName(s Subscription, r model.Result, index int) string {
 	return strings.NewReplacer(
 		"{source}", r.Source, "{name}", s.Name, "{region}", region.Name(r.Colo),
 		"{ip}", r.IP.Unmap().String(), "{latency}", fmt.Sprintf("%.2fms", r.LatencyMeanMs()),
+		"{tcp}", fmt.Sprintf("%.2fms", r.TCPMeanMs), "{ttfb}", fmt.Sprintf("%.2fms", r.TTFBMeanMs), "{total}", fmt.Sprintf("%.2fms", r.TotalMeanMs),
 		"{port}", strconv.Itoa(r.Port), "{index}", strconv.Itoa(index),
 	).Replace(template)
 }
@@ -55,6 +56,8 @@ type NodeInfo struct {
 	Source     string   `json:"source"`
 	Region     string   `json:"region"`
 	Latency    *float64 `json:"latencyMs"`
+	SortMetric string   `json:"sortMetric,omitempty"`
+	SortValue  *float64 `json:"sortValueMs"`
 	TLS        bool     `json:"tls"`
 	ServerName string   `json:"serverName"`
 	Host       string   `json:"host"`
@@ -95,6 +98,34 @@ func (m *Manager) Nodes(id string) ([]NodeInfo, string, error) {
 			n.Region = "未知地区"
 		}
 		out = append(out, NodeInfo{Name: n.Name, Address: n.Address, Port: n.Port, Source: n.Source, Region: n.Region, Latency: latency, TLS: n.TLS, ServerName: n.ServerName, Host: n.Host, Path: n.Path})
+		if n.SortMetric != "" {
+			out[len(out)-1].SortMetric = n.SortMetric
+			out[len(out)-1].SortValue = &n.SortValue
+		}
 	}
 	return out, publication.ID, nil
+}
+
+type PublicationInfo struct {
+	ID                   string              `json:"id"`
+	SortMetric           string              `json:"sortMetric"`
+	SubscriptionRevision int64               `json:"subscriptionRevision"`
+	Sources              []SnapshotReference `json:"sources"`
+}
+
+func (m *Manager) PublicationInfo(id string) (PublicationInfo, error) {
+	for _, sub := range m.List() {
+		if sub.ID != id {
+			continue
+		}
+		if sub.CurrentRevision == "" {
+			return PublicationInfo{}, nil
+		}
+		var p Publication
+		if err := m.store.ReadJSON("subscriptions/"+id+"/"+sub.CurrentRevision+".json", &p); err != nil {
+			return PublicationInfo{}, err
+		}
+		return PublicationInfo{ID: p.ID, SortMetric: p.SortMetric, SubscriptionRevision: p.SubscriptionRevision, Sources: p.Sources}, nil
+	}
+	return PublicationInfo{}, errors.New("subscription not found")
 }

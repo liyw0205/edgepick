@@ -2,7 +2,7 @@
 
 Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
-当前为 **v0.1.0-rc.15 候选版本**。发行包和校验文件由版本标签工作流打包发布，见 [发行版下载](https://github.com/liyw0205/edgepick/releases)。安装候选版需明确指定版本。
+当前为 **v0.1.0-rc.17 候选版本**。发行包和校验文件由版本标签工作流打包发布，见 [发行版下载](https://github.com/liyw0205/edgepick/releases)。安装候选版需明确指定版本。
 
 - Go 单文件程序，内嵌适配手机和电脑的网页管理界面，同时提供彩色终端菜单。
 - 默认端口 **19199**，可配置；Linux 数据按系统/用户环境保存，不跟随工作目录或二进制位置。其他平台暂保留工作目录的 `.cfip/`。
@@ -23,7 +23,7 @@ Linux 以 root 执行时默认安装到 `/usr/local/bin`，数据保存到 `/var
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.sh -o edgepick-install.sh
-sh edgepick-install.sh --version v0.1.0-rc.15 --start
+sh edgepick-install.sh --version v0.1.0-rc.17 --start
 edgepick --version
 ```
 
@@ -31,7 +31,7 @@ edgepick --version
 
 ```powershell
 Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.ps1 -OutFile edgepick-install.ps1
-./edgepick-install.ps1 -Version v0.1.0-rc.15 -Start
+./edgepick-install.ps1 -Version v0.1.0-rc.17 -Start
 edgepick.exe --version
 ```
 
@@ -46,6 +46,10 @@ edgepick.exe --version
 `ip_test.txt` 保存当前优选模式最近一次成功优选的完整保留结果，仅由优选任务更新。订阅的地址族、协议与节点数量独立配置，内置订阅默认最多 50 个节点；生成订阅不会缩减或覆盖优选导出。已有被旧版本缩减的文件将在下一次成功优选时更新。
 
 “IP 结果”可按模式、地址族和结果版本筛选，协议与端口筛选位于筛选按钮的窗口中，允许任意有效端口。TXT、CSV、JSON 导出遵循相同筛选，下载全部匹配结果，不限于当前分页；筛选不会改写已保存的快照。JSON 保留原任务的时间、配置版本、候选总数与警告，`results` 为匹配的结果。
+
+新快照记录当次排序指标、测试参数及筛选配置。结果页与 CSV 分别显示 TCP、首字节和总耗时；TXT 保持原 TCP 延迟格式和快照顺序。订阅默认继承快照排序，跨来源指标不同或旧快照未记录指标时，需要在订阅配置中明确选择排序规则；选择 TCP 可兼容旧快照。已发布版本记录来源任务、实际排序指标及订阅配置版本，修改当前优选参数不会改变历史结果的解释。节点名还支持 `{tcp}`、`{ttfb}`、`{total}`，`{latency}` 保持 TCP 含义。
+
+勾选发布订阅后，各匹配订阅独立生成。IP 已保存但订阅未全部发布时显示“部分完成”，逐项列出成败；失败订阅保留原发布内容。`optimize --publish` 此时返回非零退出码并说明 IP 已保存。取消或服务中断会记录当时状态，不将未知发布结果视为成功。定时日志关联真实任务结果，区分执行中、部分完成、失败、取消、中断及忙碌跳过；超过任务历史上限的记录显示“记录已过期”。手动运行一次保留原定时时间，状态刷新不会覆盖编辑草稿。
 
 ### Linux 服务与旧数据迁移
 
@@ -74,7 +78,7 @@ edgepick start
 ./bin/edgepick update check
 ./bin/edgepick update sources
 ./bin/edgepick update test --source gh-proxy
-./bin/edgepick update install --version v0.1.0-rc.15 --source gh-proxy
+./bin/edgepick update install --version v0.1.0-rc.17 --source gh-proxy
 ./bin/edgepick stop
 ```
 
@@ -187,6 +191,8 @@ go run ./cmd/edgepick serve
 可用终端命令：`serve`、`start`、`stop`、`restart`、`status`、`data`、`service`、`optimize`、`results`、`subscriptions`、`schedule`、`update`、`config` 和 `auth reset`。具体参数见 `edgepick help`。
 
 GitHub Actions 仅负责构建、八个平台打包和发行：推送 `v*` 标签会发布发行版，也可手动触发打包。所有测试在本地按开发环境执行，普通提交和拉取请求（PR）不运行工作流。Go 测试、前端类型检查、Playwright 浏览器测试、客户端配置校验及安装/更新冒烟脚本均保留在仓库；前端测试可运行 `npm --prefix web run test:e2e`，需先在本地安装可用的 Playwright 浏览器。
+
+发布前在仓库根目录运行 `node scripts/check-version.mjs`，核对 VERSION、前端 package/lock 根版本、当前安装与更新示例及对应 changes 文件；历史发行说明不参与当前版本引用检查。检查器回归使用 `node --test scripts/check-version.test.mjs`，不在 Actions 添加测试任务。
 
 固定版本配置校验覆盖 Mihomo 1.19.34 和 sing-box 1.14.7；Termux 已在 Android arm64 实际运行。Linux ARM、Windows arm64、root/Magisk/KernelSU 尚需对应设备验证，未验证的客户端不能宣称导入成功。发布前的 WebSocket 可达性检查只校验协议升级握手，不代表完整 VLESS 代理流量已验证。项目不提供 HOST、UUID 或可用节点。可执行文件当前未签名或公证。
 

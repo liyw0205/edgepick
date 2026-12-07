@@ -25,6 +25,8 @@ type Node struct {
 	Source     string  `json:"source,omitempty"`
 	Region     string  `json:"region,omitempty"`
 	Latency    float64 `json:"latencyMs"`
+	SortMetric string  `json:"sortMetric,omitempty"`
+	SortValue  float64 `json:"sortValueMs,omitempty"`
 }
 
 func Format(value string) (string, error) {

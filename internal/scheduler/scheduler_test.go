@@ -39,8 +39,53 @@ func TestRunNowPreservesScheduledOccurrence(t *testing.T) {
 	if after := m.List()[0]; after.NextAt != item.NextAt || after.Enabled {
 		t.Fatal("manual run changed recurrence")
 	}
+	if after := m.List()[0]; after.LastJob != "manual" || !after.LastManual || after.LastAt == nil || after.LastTrigger != "started" {
+		t.Fatalf("manual execution not recorded: %+v", after)
+	}
 	if _, err = m.RunNow("missing"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("missing schedule accepted")
+	}
+}
+
+func TestExecutionUsesActualJobStateIncludingExpiredHistory(t *testing.T) {
+	s, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	job := jobs.Job{ID: "execution", State: "running"}
+	m, err := Open(s, config.Default, func(config.Config, string, bool, string) (jobs.Job, error) { return job, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.GetJob = func(id string) (jobs.Job, bool) { return job, id == job.ID }
+	now := time.Now().UTC()
+	m.Now = func() time.Time { return now }
+	_, err = m.Save(Schedule{ID: "fixture", Name: "Fixture", Enabled: true, ProfileID: "relay", Kind: "interval", IntervalMinutes: 1, Timezone: "UTC"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	m.Tick()
+	for _, state := range []string{"running", "failed", "partial", "cancelled", "interrupted", "succeeded"} {
+		job.State, job.Error = state, "execution detail"
+		item := m.List()[0]
+		if item.LastTrigger != "started" || item.LastError != "" || item.LastExecution == nil || item.LastExecution.State != state || item.LastExecution.Error != job.Error {
+			t.Fatalf("execution state lost: %+v", item)
+		}
+	}
+	job.ID = "evicted"
+	if item := m.List()[0]; item.LastExecution.State != "expired" {
+		t.Fatal("missing task falsely reported as completed")
+	}
+	if err := ValidateSettings(m.Settings(), now); err != nil {
+		t.Fatalf("execution state leaked into settings backup: %v", err)
+	}
+	m.StartJob = func(config.Config, string, bool, string) (jobs.Job, error) { return jobs.Job{}, jobs.ErrBusy }
+	now = now.Add(time.Minute)
+	m.Tick()
+	if item := m.List()[0]; item.LastTrigger != "skipped" || item.LastJob != "" || item.LastExecution != nil {
+		t.Fatalf("busy skip: %+v", item)
 	}
 }
 

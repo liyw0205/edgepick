@@ -34,6 +34,8 @@ type Job struct {
 	Warnings             []string           `json:"warnings"`
 	Error                string             `json:"error,omitempty"`
 	ResultCount          int                `json:"resultCount"`
+	ResultsSaved         bool               `json:"resultsSaved"`
+	Publication          *Publication       `json:"publication,omitempty"`
 	PublishSubscriptions bool               `json:"publishSubscriptions"`
 	RequestKey           string             `json:"requestKey,omitempty"`
 }
@@ -47,7 +49,7 @@ type Manager struct {
 	closing   bool
 	Probe     optimizer.ProbeFunc
 	Fetcher   source.Fetcher
-	OnPublish func(context.Context, config.Config, string) error
+	OnPublish func(context.Context, config.Config, string, func([]PublicationItem) error) ([]PublicationItem, error)
 	Families  func() (bool, bool)
 	Blocked   func() bool
 }
@@ -64,6 +66,9 @@ func Open(s *store.Store) (*Manager, error) {
 			m.jobs[i].State = "interrupted"
 			m.jobs[i].FinishedAt = &now
 			m.jobs[i].Error = "service stopped before task completed"
+			if m.jobs[i].Publication != nil {
+				m.jobs[i].Publication.interrupt()
+			}
 		}
 	}
 	if err := m.persist(); err != nil {
@@ -72,7 +77,15 @@ func Open(s *store.Store) (*Manager, error) {
 	return m, nil
 }
 func (m *Manager) persist() error { return m.store.WriteJSON("state/jobs.json", m.jobs) }
-func clone(j Job) Job             { j.Warnings = append([]string{}, j.Warnings...); return j }
+func clone(j Job) Job {
+	j.Warnings = append([]string{}, j.Warnings...)
+	if j.Publication != nil {
+		p := *j.Publication
+		p.Items = append([]PublicationItem{}, p.Items...)
+		j.Publication = &p
+	}
+	return j
+}
 func (m *Manager) List() []Job {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -98,7 +111,7 @@ func (m *Manager) Cancel(id string) error {
 	defer m.mu.Unlock()
 	for _, j := range m.jobs {
 		if j.ID == id {
-			if m.active == id && m.cancel != nil && j.Stage != "published" {
+			if m.active == id && m.cancel != nil {
 				m.cancel()
 			}
 			return nil
@@ -144,13 +157,16 @@ func (m *Manager) StartKey(c config.Config, profile string, publish bool, key st
 	ctx, cancel := context.WithCancel(context.Background())
 	j := Job{ID: time.Now().UTC().Format("20060102T150405") + "-" + store.Secret()[:12], ProfileID: profile, State: "running", Stage: "fetch", ConfigRevision: c.Revision, StartedAt: time.Now().UTC(), Warnings: []string{}}
 	j.PublishSubscriptions = publish
+	if publish {
+		j.Publication = &Publication{State: "pending", Items: []PublicationItem{}}
+	}
 	j.RequestKey = key
 	if j.PublishSubscriptions && (c.Edgetunnel.Host == "" || c.Edgetunnel.UUID == "") {
 		cancel()
 		return Job{}, errors.New("configure HOST and UUID before publishing subscriptions")
 	}
 	before := m.jobs
-	m.jobs = append(m.jobs, j)
+	m.jobs = append(m.jobs, clone(j))
 	if len(m.jobs) > 100 {
 		m.jobs = append([]Job{}, m.jobs[len(m.jobs)-100:]...)
 	}
@@ -163,7 +179,7 @@ func (m *Manager) StartKey(c config.Config, profile string, publish bool, key st
 	m.cancel = cancel
 	m.wg.Add(1)
 	go func() { defer m.wg.Done(); defer cancel(); m.run(ctx, c.Clone(), j) }()
-	return j, nil
+	return clone(j), nil
 }
 func (m *Manager) edit(id string, fn func(*Job)) {
 	m.mu.Lock()
@@ -185,15 +201,23 @@ func (m *Manager) finish(id string, err error, count int) {
 		}
 		now := time.Now().UTC()
 		j.FinishedAt = &now
-		j.ResultCount = count
+		if !j.ResultsSaved || count > 0 {
+			j.ResultCount = count
+		}
 		j.State = "succeeded"
 		j.Stage = "done"
 		if err != nil {
 			j.State = "failed"
+			if j.ResultsSaved {
+				j.State = "partial"
+			}
 			j.Error = err.Error()
 			if errors.Is(err, context.Canceled) {
 				j.State = "cancelled"
 			}
+		}
+		if j.Publication != nil && j.Publication.State == "pending" {
+			j.Publication.State = "not_run"
 		}
 	}
 	if persistErr := m.persist(); persistErr != nil {
@@ -315,23 +339,59 @@ func (m *Manager) run(ctx context.Context, c config.Config, j Job) {
 		results[i].Source = j.ProfileID
 	}
 	snapshot := model.Snapshot{RunID: j.ID, ProfileID: j.ProfileID, ConfigRevision: c.Revision, StartedAt: j.StartedAt, FinishedAt: time.Now().UTC(), Seed: seed, Total: len(candidates), Results: results, Warnings: warnings}
+	snapshot.SortMetric = options.SortMetric
+	snapshot.Parameters = &model.RunParameters{Optimization: options, Profile: p}
 	if err = m.publish(ctx, snapshot); err != nil {
 		m.finish(j.ID, err, 0)
 		return
 	}
-	if j.PublishSubscriptions && m.OnPublish != nil {
-		if err = m.OnPublish(ctx, c, j.ProfileID); err != nil {
-			m.edit(j.ID, func(job *Job) {
-				job.Warnings = append(job.Warnings, "IP results saved; subscription publication failed: "+err.Error())
-			})
-		}
+	var publicationErr error
+	if j.PublishSubscriptions {
+		publicationErr = m.publishSubscriptions(ctx, c, j)
 	}
 	if j.ProfileID == c.Optimization.ActiveProfile {
 		if err = m.store.Write("ip_test.txt", Export(results)); err != nil {
 			m.edit(j.ID, func(job *Job) { job.Warnings = append(job.Warnings, "cannot write ip_test.txt") })
 		}
 	}
-	m.finish(j.ID, nil, len(results))
+	m.finish(j.ID, publicationErr, len(results))
+}
+
+func (m *Manager) publishSubscriptions(ctx context.Context, c config.Config, j Job) error {
+	report := func(items []PublicationItem) error {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		for i := range m.jobs {
+			if m.jobs[i].ID == j.ID {
+				m.jobs[i].Stage = "subscriptions"
+				m.jobs[i].Publication = &Publication{State: "running", Items: append([]PublicationItem{}, items...)}
+				return m.persist()
+			}
+		}
+		return os.ErrNotExist
+	}
+	var items []PublicationItem
+	var err error
+	if m.OnPublish != nil {
+		items, err = m.OnPublish(ctx, c, j.ProfileID, report)
+	}
+	p := &Publication{Items: append([]PublicationItem{}, items...)}
+	resultErr := p.complete()
+	if err != nil {
+		p.State = "failed"
+		for i := range p.Items {
+			if p.Items[i].State == "pending" || p.Items[i].State == "running" {
+				p.Items[i].State = "not_run"
+			}
+		}
+		resultErr = fmt.Errorf("IP results saved; subscription publication stopped: %w", err)
+	}
+	if ctx.Err() != nil && resultErr != nil {
+		p.State = "cancelled"
+		resultErr = fmt.Errorf("IP results saved; subscription publication cancelled: %w", ctx.Err())
+	}
+	m.edit(j.ID, func(job *Job) { job.Publication = p })
+	return resultErr
 }
 func (m *Manager) publish(ctx context.Context, snapshot model.Snapshot) error {
 	if ctx.Err() != nil {
@@ -355,9 +415,11 @@ func (m *Manager) publish(ctx context.Context, snapshot model.Snapshot) error {
 	for i := range m.jobs {
 		if m.jobs[i].ID == snapshot.RunID {
 			m.jobs[i].Stage = "published"
+			m.jobs[i].ResultsSaved = true
+			m.jobs[i].ResultCount = len(snapshot.Results)
 		}
 	}
-	return nil
+	return m.persist()
 }
 func (m *Manager) Results(profile, runID string) (model.Snapshot, error) {
 	if profile != "official" && profile != "relay" {

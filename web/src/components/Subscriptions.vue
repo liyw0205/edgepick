@@ -1,24 +1,26 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ArrowUpRight, Copy, Download, KeyRound, Laptop, Link, List, Plus, Pencil, QrCode, Save, Smartphone, Trash2 } from '@lucide/vue'
 import { api } from '../api'
 import { copyText } from '../clipboard'
 import { notify, reportError } from '../feedback'
 import EditorDialog from './EditorDialog.vue'
 import LinkDialog from './LinkDialog.vue'
+import { metricName, metrics } from '../metrics'
 
 const defaultTemplate = '{name}#{region}#{source}#{ip}#{latency}'
-type NodeInfo={name:string;address:string;port:number;source:string;region:string;latencyMs:number|null;tls:boolean;host:string;path:string;serverName:string}
+type NodeInfo={name:string;address:string;port:number;source:string;region:string;latencyMs:number|null;sortMetric?:string;sortValueMs:number|null;tls:boolean;host:string;path:string;serverName:string}
+const publication=ref<any>(null)
 const items=ref<any[]>([]), clients=ref<any[]>([]), selected=ref('official'), busy=ref(false)
 const links=ref<Record<string,string>>({}), dialog=ref(''), linksOpen=ref(false)
 const draft=ref<any>(null), creating=ref(false), nodeData=ref<{items:NodeInfo[];revision:string}|null>(null), nodeIndex=ref(0), search=ref('')
 const formats=[['sub','自动识别 /sub'],['v2ray','V2Ray Base64'],['clash','Mihomo YAML'],['singbox','sing-box JSON'],['vless','VLESS URI']]
-const fields=[['name','订阅名'],['region','地区'],['source','来源'],['ip','IP'],['latency','延迟'],['port','端口'],['index','序号']]
+const fields=[['name','订阅名'],['region','地区'],['source','来源'],['ip','IP'],['latency','TCP 延迟（兼容）'],['tcp','TCP 延迟'],['ttfb','首字节耗时'],['total','请求总耗时'],['port','端口'],['index','序号']]
 const current=computed(()=>items.value.find(s=>s.id===selected.value))
 const filteredNodes=computed(()=>nodeData.value?.items.filter((n:any)=>[n.name,n.address,n.region,n.source].join(' ').toLowerCase().includes(search.value.toLowerCase()))||[])
 const selectedNode=computed(()=>filteredNodes.value[nodeIndex.value])
 const preview=computed(()=>{
-  const values:Record<string,string>={source:draft.value?.profileIds[0]||'official',name:draft.value?.name||'订阅名',region:'中国香港',ip:'192.0.2.1',latency:'12.34ms',port:'443',index:'1'}
+  const values:Record<string,string>={source:draft.value?.profileIds[0]||'official',name:draft.value?.name||'订阅名',region:'中国香港',ip:'192.0.2.1',latency:'12.34ms',tcp:'12.34ms',ttfb:'42.51ms',total:'45.67ms',port:'443',index:'1'}
   return (draft.value?.nameTemplate||defaultTemplate).replace(/\{([^{}]+)\}/g,(_:string,k:string)=>values[k]??`{${k}}`)
 })
 async function load(){const [s,c]=await Promise.all([api('subscriptions'),api('clients')]);items.value=s.items;clients.value=c.items}
@@ -26,7 +28,7 @@ async function act(fn:()=>Promise<void>){if(busy.value)return;busy.value=true;tr
 function openEditor(isNew:boolean){
   creating.value=isNew
   draft.value=isNew
-    ? {id:'sub-'+crypto.getRandomValues(new Uint32Array(1))[0].toString(16),name:'',profileIds:['official','relay'],family:'dual',scheme:'all',nodeLimit:50,nameTemplate:defaultTemplate}
+    ? {id:'sub-'+crypto.getRandomValues(new Uint32Array(1))[0].toString(16),name:'',profileIds:['official','relay'],family:'dual',scheme:'all',nodeLimit:50,nameTemplate:defaultTemplate,sortMetric:'inherit'}
     : {...JSON.parse(JSON.stringify(current.value)),nameTemplate:current.value.nameTemplate||defaultTemplate}
 }
 function insertField(event:Event){const select=event.target as HTMLSelectElement;if(select.value)draft.value.nameTemplate+='{'+select.value+'}';select.value=''}
@@ -51,6 +53,13 @@ async function remove(){if(['official','relay'].includes(selected.value)||!confi
 async function copy(value:string){if(await copyText(value))notify('订阅链接已复制');else{dialog.value=value;await nextTick();reportError('浏览器未允许复制，链接已选中')}}
 function importClient(client:any){const link=links.value[client.format];if(!link)return;location.href=client.scheme.replace('{url}',encodeURIComponent(link)).replace('{name}',encodeURIComponent(current.value.name));notify('已请求打开客户端')}
 onMounted(()=>act(load))
+watch(()=>[selected.value,current.value?.currentRevision],async(_,__,onCleanup)=>{
+  const controller=new AbortController();onCleanup(()=>controller.abort())
+  const id=selected.value,revision=current.value?.currentRevision
+  publication.value=null
+  if(!revision)return
+  try{const info=await api(`subscriptions/${id}/publication`,'GET',undefined,controller.signal);if(!controller.signal.aborted&&selected.value===id&&current.value?.currentRevision===revision)publication.value=info}catch(e){if(!controller.signal.aborted)reportError(e)}
+})
 </script>
 <template>
   <div class="filterbar"><label>订阅<select v-model="selected" :disabled="busy" @change="links={}"><option v-for="item in items" :key="item.id" :value="item.id">{{item.name}}</option></select></label><button :disabled="busy" @click="openEditor(true)"><Plus :size="17"/>新建订阅</button></div>
@@ -58,11 +67,12 @@ onMounted(()=>act(load))
     <section class="section">
       <div class="section-title"><h2>节点来源</h2><button :disabled="busy" @click="openEditor(false)"><Pencil :size="17"/>编辑配置</button></div>
       <p class="config-summary">{{current.profileIds.map((id:string)=>id==='official'?'官方结果':'中转结果').join(' + ')}} · {{current.family==='dual'?'双栈':current.family.toUpperCase()}} · {{current.scheme==='all'?'HTTP + HTTPS':current.scheme.toUpperCase()}} · 最多 {{current.nodeLimit}} 个节点</p>
-      <dl class="details"><div><dt>节点名格式</dt><dd class="mono">{{current.nameTemplate||defaultTemplate}}</dd></div></dl>
+      <dl class="details"><div><dt>节点名格式</dt><dd class="mono">{{current.nameTemplate||defaultTemplate}}</dd></div><div><dt>排序规则</dt><dd>{{metricName(current.sortMetric||'inherit')}}</dd></div></dl>
     </section>
     <section class="section">
       <div class="section-title"><h2>已发布版本</h2><div class="row tools"><button :disabled="busy" @click="showNodes"><List :size="17"/>订阅节点</button><button class="primary" :disabled="busy" @click="generate"><Download :size="17"/>{{busy?'处理中':'从已保存 IP 生成'}}</button></div></div>
       <dl class="details"><div><dt>节点数</dt><dd>{{current.nodeCount}}</dd></div><div><dt>生成时间</dt><dd>{{current.generatedAt?new Date(current.generatedAt).toLocaleString():'尚未生成'}}</dd></div><div><dt>Revision</dt><dd class="mono">{{current.currentRevision||'—'}}</dd></div></dl>
+      <template v-if="publication?.id"><p class="muted">发布排序：{{metricName(publication.sortMetric)}} · 订阅配置版本：{{publication.subscriptionRevision||'未知'}}</p><ul v-if="publication.sources?.length"><li v-for="source in publication.sources" :key="source.profileId">{{source.profileId==='official'?'官方':'中转'}} · {{source.runId}} · {{metricName(source.sortMetric)}}</li></ul></template>
     </section>
     <section class="section">
       <div class="section-title"><h2>订阅地址</h2><div class="row"><button class="quiet danger" :disabled="busy" @click="rotate"><KeyRound :size="17"/>轮换密钥</button><button v-if="!['official','relay'].includes(selected)" class="icon-button danger" title="删除订阅" :disabled="busy" @click="remove"><Trash2 :size="17"/></button></div></div>
@@ -74,6 +84,7 @@ onMounted(()=>act(load))
       <div class="form-grid">
         <label>订阅名称<input v-model="draft.name" required maxlength="128"/></label><label>保留节点数<input v-model.number="draft.nodeLimit" type="number" min="1" max="1000" required/></label>
         <label>地址族<select v-model="draft.family"><option value="dual">IPv4 + IPv6</option><option>ipv4</option><option>ipv6</option></select></label><label>连接协议<select v-model="draft.scheme"><option value="all">HTTP + HTTPS</option><option>https</option><option>http</option></select></label>
+        <label>排序规则<select v-model="draft.sortMetric"><option value="inherit">继承快照指标</option><option v-for="(label,key) in metrics" :key="key" :value="key">{{label}}{{key==='tcpMeanMs'?'（可兼容旧快照）':''}}</option></select></label>
         <label class="wide">节点名格式<input v-model="draft.nameTemplate" :placeholder="defaultTemplate" maxlength="512" spellcheck="false"/></label>
         <label>插入字段<select value="" @change="insertField"><option value="">选择字段</option><option v-for="[key,label] in fields" :key="key" :value="key">{{label}} {{'{'+key+'}'}}</option></select></label>
         <label>名称预览<output class="name-preview">{{preview}}</output></label>
@@ -95,7 +106,7 @@ onMounted(()=>act(load))
       <div class="node-list" role="list" aria-label="节点列表"><div v-for="(node,index) in filteredNodes" :key="node.address" role="listitem"><button :class="['node-choice',{selected:nodeIndex===index}]" :aria-pressed="nodeIndex===index" @click="nodeIndex=index"><strong>{{node.name}}</strong><span>{{node.region}} · {{node.latencyMs===null?'未记录延迟':node.latencyMs.toFixed(2)+' ms'}}</span></button></div></div>
       <div v-if="selectedNode" class="node-details"><h3>节点信息</h3><dl class="details">
         <div><dt>节点名</dt><dd>{{selectedNode.name}}</dd></div><div><dt>来源</dt><dd>{{selectedNode.source||'未知来源'}}</dd></div><div><dt>地区</dt><dd>{{selectedNode.region}}</dd></div>
-        <div><dt>IP</dt><dd class="mono">{{selectedNode.address}}</dd></div><div><dt>端口</dt><dd>{{selectedNode.port}}</dd></div><div><dt>延迟</dt><dd>{{selectedNode.latencyMs===null?'未记录':selectedNode.latencyMs.toFixed(2)+' ms'}}</dd></div>
+        <div><dt>IP</dt><dd class="mono">{{selectedNode.address}}</dd></div><div><dt>端口</dt><dd>{{selectedNode.port}}</dd></div><div><dt>TCP 延迟</dt><dd>{{selectedNode.latencyMs===null?'未记录':selectedNode.latencyMs.toFixed(2)+' ms'}}</dd></div><div><dt>排序指标</dt><dd>{{metricName(selectedNode.sortMetric)}} · {{selectedNode.sortValueMs==null?'未记录':selectedNode.sortValueMs.toFixed(2)+' ms'}}</dd></div>
         <div><dt>协议</dt><dd>VLESS / WebSocket / {{selectedNode.tls?'TLS':'HTTP'}}</dd></div><div><dt>HOST</dt><dd>{{selectedNode.host}}</dd></div><div><dt>路径</dt><dd class="mono">{{selectedNode.path}}</dd></div><div v-if="selectedNode.tls"><dt>SNI</dt><dd>{{selectedNode.serverName}}</dd></div>
       </dl></div>
     </div><p v-else class="empty">{{nodeData.items.length?'没有匹配的节点':'尚未生成订阅节点'}}</p>
