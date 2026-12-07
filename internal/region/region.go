@@ -1,6 +1,9 @@
 package region
 
-import "strings"
+import (
+	"sort"
+	"strings"
+)
 
 // Names identify the observed Cloudflare data center, not the trace client's IP.
 var locations = map[string]string{
@@ -64,4 +67,34 @@ func Name(colo string) string {
 		return name
 	}
 	return "未知地区"
+}
+
+// Resolve accepts a known colo or a canonical region, including the unknown group.
+func Resolve(value string) (string, bool) {
+	value = strings.TrimSpace(value)
+	if name := locations[strings.ToUpper(value)]; name != "" {
+		return name, true
+	}
+	if value == "未知地区" {
+		return value, true
+	}
+	for _, name := range locations {
+		if name == value {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+func Names() []string {
+	seen := map[string]bool{"未知地区": true}
+	for _, name := range locations {
+		seen[name] = true
+	}
+	out := make([]string, 0, len(seen))
+	for name := range seen {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
 }

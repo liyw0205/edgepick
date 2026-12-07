@@ -21,6 +21,7 @@ for (const width of [320, 390, 1440]) {
       if (path === 'status') return json({ version: 'test', instanceId: 'fixture', port: 19199 })
       if (path === 'config') return json(config)
       if (path === 'jobs') return json({ items: [] })
+      if (path === 'regions') return json({ items: ['中国香港','日本东京','未知地区'] })
       if (path === 'results') {
         const q = url.searchParams
         const filtered = rows.filter(row => (!q.get('family') || (q.get('family') === 'ipv6') === row.ip.includes(':')) && (!q.get('scheme') || q.get('scheme') === row.scheme) && (!q.get('port') || q.get('port') === String(row.port)))

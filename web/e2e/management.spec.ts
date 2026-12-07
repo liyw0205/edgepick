@@ -4,10 +4,44 @@ const config = {
   schemaVersion: 2, revision: 1,
   server: { bind: '0.0.0.0', port: 19199, publicBaseUrl: '' },
   edgetunnel: { host: 'long-hostname-for-responsive-layout.example.com', wsPath: '/very-long-path?ed=2560&key='+ 'x'.repeat(120), serverName: '' }, uuidConfigured: false,
-  optimization: { activeProfile: 'official', workers: 64, samples: 3, connectTimeoutMs: 2000, probeTimeoutMs: 5000, topN: 100, perRegionLimit: 10, maxLossPercent: 0, sortMetric: 'tcpMeanMs', verifyWsBeforePublish: true, candidateLimitPerFamily: 8192 },
+  optimization: { activeProfile: 'official', workers: 64, samples: 3, connectTimeoutMs: 2000, probeTimeoutMs: 5000, topN: 100, perRegionLimit: 10, maxLossPercent: 0, sortMetric: 'tcpMeanMs', verifyWsBeforePublish: true, candidateLimitPerFamily: 8192, sourceCacheMaxAgeHours: 0 },
   profiles: { official: { family: 'ipv4', httpPorts: [], httpsPorts: [443, 8443], sourceIds: ['official-v4', 'official-v6'], respectDeclaredPorts: true }, relay: { family: 'ipv4', httpPorts: [], httpsPorts: [443, 8443], sourceIds: ['builtin-relay'], respectDeclaredPorts: true } },
   sources: [],
   update: {channel:'auto'},
+}
+
+for(const width of [320,390,1440]) {
+  test(`quality and download limits save without changing defaults at ${width}px`,async({page},testInfo)=>{
+    await page.setViewportSize({width,height:800})
+    let saved:any
+    await page.route('**/api/config',route=>{
+      if(route.request().method()==='PATCH'){saved=route.request().postDataJSON();return route.fulfill({json:{config:{...saved,revision:2},restartRequired:false}})}
+      return route.fulfill({json:structuredClone(config)})
+    })
+    await page.goto('/optimize')
+    await page.getByLabel('Token',{exact:true}).fill('fixture8')
+    await page.getByLabel('确认 Token').fill('fixture8')
+    await page.getByRole('button',{name:'保存并进入'}).click()
+    await page.locator('summary').filter({hasText:'地区与延迟筛选'}).click()
+    await page.getByRole('listbox',{name:'包含地区',exact:true}).selectOption(['日本东京','未知地区'])
+    await page.getByRole('listbox',{name:'排除地区',exact:true}).selectOption('中国香港')
+    await page.getByLabel('所选指标延迟上限').fill('150')
+    await page.locator('summary').filter({hasText:'下载测试'}).click()
+    await expect(page.getByRole('switch',{name:'启用下载测试'})).not.toBeChecked()
+    await expect(page.getByLabel('任务正文总预算')).toBeDisabled()
+    await page.getByRole('switch',{name:'启用下载测试'}).check()
+    await page.getByLabel('最多测试端点').fill('5')
+    await page.getByLabel('任务正文总预算').fill('8')
+    await page.getByLabel('最低吞吐量').fill('0.5')
+    await page.getByRole('button',{name:'保存配置',exact:true}).click()
+    await expect(page.getByRole('status')).toHaveText('优选配置已保存')
+    expect(saved.profiles.official).toMatchObject({includeRegions:['日本东京','未知地区'],excludeRegions:['中国香港'],maxLatencyMs:150})
+    expect(saved.optimization.download).toMatchObject({enabled:true,maxCandidates:5,workers:1,timeoutMs:3000,maxMiB:16,totalMiB:8,minMiBps:0.5})
+    expect(saved.optimization.sortMetric).toBe('tcpMeanMs')
+    expect(saved.profiles.relay.includeRegions||[]).toEqual([])
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth)).toBe(false)
+    await page.screenshot({path:testInfo.outputPath(`quality-download-${width}.png`),fullPage:true,animations:'disabled'})
+  })
 }
 
 test.beforeEach(async ({ page }) => {
@@ -23,11 +57,14 @@ test.beforeEach(async ({ page }) => {
     if (path === 'jobs') return json({ items: [] })
     if (path === 'overview') return json({ resultCount:0 })
     if (path === 'service/autostart') return json({supported:true,installed:true,enabled:false,active:true,scope:'system'})
+    if (path === 'service/restart') return json({state:{},configRevision:1,instanceId:'fixture',bind:'0.0.0.0',port:19199,required:false,reconnectUrl:''})
+    if (path === 'health') return json({items:{}})
     if (path.startsWith('results')) return json({ items: [{ip:'2001:db8:1234:5678:abcd:ef12:3456:789a',port:8443,scheme:'https',tcpMeanMs:20,ttfbMeanMs:32.5,totalMeanMs:40,lossPercent:0,colo:'HKG',region:'中国香港',source:'official',wsVerified:true}], history: [], total: 1 })
     if (path === 'subscriptions') return json({ items: [{ id: 'official', name: 'EdgePick official', profileIds: ['official'], family: 'dual', scheme: 'all', nodeLimit: 50, revision: 1, nodeCount: 0, currentRevision: '' }] })
     if (path.endsWith('/publication')) return json({id:'published',sortMetric:'',sources:[]})
     if (path === 'clients') return json({ items: [] })
     if (path === 'sources') return json({ items: [] })
+    if (path === 'regions') return json({ items: ['中国香港','日本东京','未知地区'] })
     if (path === 'schedules') return json({ items: [] })
     if (path === 'update/state') return json({})
     if (path === 'update/sources') return json({items:[{id:'direct',name:'GitHub 直连'},{id:'gh-proxy',name:'gh-proxy.com'},{id:'ghfast',name:'ghfast.top'}]})
@@ -135,9 +172,9 @@ for (const width of [320, 390, 768, 900, 1024, 1440]) {
         await expect(page.getByRole('combobox', {name:'订阅', exact:true}).locator('option:checked')).toHaveText('EdgePick official')
       }
       if (view === 'optimize') {
-        await expect(page.getByLabel('并发数')).toBeHidden()
+        await expect(page.getByLabel('并发数',{exact:true})).toBeHidden()
         await page.locator('summary').filter({hasText:'延迟测试'}).click()
-        await expect(page.getByLabel('并发数')).toBeVisible()
+        await expect(page.getByLabel('并发数',{exact:true})).toBeVisible()
         await expect(page.getByLabel('每地区保留数')).toHaveValue('10')
         await expect(page.getByLabel('保留 IP 数')).toHaveValue('100')
         await expect(page.getByLabel('排序指标')).toHaveValue('tcpMeanMs')
@@ -169,6 +206,8 @@ for (const width of [320,390,1440]) {
     await page.locator('summary').filter({hasText:'延迟测试'}).click()
     const limit=page.getByLabel('每地区保留数')
     await expect(limit).toHaveValue('10')
+    await page.locator('summary').filter({hasText:'高级参数'}).click()
+    await page.getByLabel('来源缓存最大年龄（小时，0 不限）').fill('24')
     for(const invalid of ['-1','1001','1.5']){
       await limit.fill(invalid)
       expect(await limit.evaluate((el:HTMLInputElement)=>el.checkValidity())).toBe(false)
@@ -178,6 +217,7 @@ for (const width of [320,390,1440]) {
       await page.getByRole('button',{name:'保存配置',exact:true}).click()
       await expect(page.getByRole('status')).toHaveText('优选配置已保存')
       expect(saved.optimization.perRegionLimit).toBe(Number(value))
+      expect(saved.optimization.sourceCacheMaxAgeHours).toBe(24)
       await expect(page.locator('summary').filter({hasText:'延迟测试'})).toContainText(value==='0'?'地区不限':'每地区 5')
       await page.reload()
       // The fixture requires setup for every new browser page.
@@ -193,7 +233,7 @@ for (const width of [320,390,1440]) {
 for (const width of [320, 390, 1440]) {
 test(`source editor keeps failures visible and success follows the viewport at ${width}px`, async ({page}, testInfo) => {
   await page.setViewportSize({width, height: 460})
-  const sources = Array.from({length: 14}, (_, i) => ({
+  let sources = Array.from({length: 14}, (_, i) => ({
     id: 'fixture-' + i, name: '中转来源 ' + i, kind: 'text', url: '', enabled: true
   }))
   let failSave = true
@@ -203,8 +243,10 @@ test(`source editor keeps failures visible and success follows the viewport at $
       failSave = false
       return route.fulfill({status: 409, json: {error: {message: '保存失败，请重试'}}})
     }
+    sources = route.request().postDataJSON().sources
     return route.fulfill({json: {config: route.request().postDataJSON()}})
   })
+  await page.route('**/api/sources', route => route.fulfill({json:{items:sources,reports:{}}}))
   await page.route('**/api/sources/*/refresh', route => route.fulfill({json:{candidateCount: 7}}))
   await page.goto('/sources')
   await page.getByLabel('Token', {exact:true}).fill('fixture8')
@@ -232,7 +274,7 @@ test(`source editor keeps failures visible and success follows the viewport at $
 
   await page.getByRole('button', {name:'刷新 来源草稿'}).click()
   expect(await page.evaluate(() => scrollY)).toBeGreaterThan(100)
-  await expect(page.getByRole('status')).toHaveText('已拉取 7 个候选')
+  await expect(page.getByRole('status')).toHaveText('来源检查完成：7 个候选')
   await expect(page.getByRole('status')).toBeInViewport({ratio:1})
   await page.getByRole('button', {name:'关闭提示'}).click()
   await expect(page.getByRole('status')).toHaveCount(0)
@@ -356,6 +398,83 @@ for (const width of [320,390,1440]) {
     expect(installation).toEqual({version:'v0.2.0',configRevision:2,source:'gh-proxy'})
     expect(patches).toHaveLength(1)
     expect(await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth)).toBe(false)
+  })
+}
+
+for (const width of [320,390,1440]) {
+  test(`source diagnostics reject stale cache and hide unsaved URL reports at ${width}px`,async({page},testInfo)=>{
+    await page.setViewportSize({width,height:800})
+    const source={id:'fixture',name:'本地验证来源 '+ 'long-source-name-'.repeat(8),kind:'text',url:'https://source.example.test/ips',enabled:true}
+    let saved={...structuredClone(config),sources:[source]},reads=0
+    let report:any={sourceId:source.id,sourceName:source.name,status:'fetched',family:'ipv4',checkedAt:'2026-12-07T12:00:00Z',fetchedAt:'2026-12-07T10:00:00Z',validatedAt:'2026-12-07T12:00:00Z',cacheUsed:false,cacheAgeSeconds:7200,candidateCount:4,invalidEntryCount:1}
+    await page.route('**/api/config',route=>{
+      if(route.request().method()==='PATCH'){saved={...route.request().postDataJSON(),revision:saved.revision+1};report=null;return route.fulfill({json:{config:saved}})}
+      return route.fulfill({json:saved})
+    })
+    await page.route('**/api/sources',route=>{reads++;return route.fulfill({json:{items:saved.sources,reports:report?{fixture:report}:{}}})})
+    await page.route('**/api/sources/fixture/refresh',route=>{
+      report={...report,status:'failed',failureCategory:'cache_expired',message:'validated source cache exceeds the configured maximum age',cacheUsed:false,candidateCount:0}
+      return route.fulfill({status:422,json:{ok:false,error:{message:report.message},report}})
+    })
+    await page.goto('/sources')
+    const login=async()=>{await page.getByLabel('Token',{exact:true}).fill('fixture8');await page.getByLabel('确认 Token').fill('fixture8');await page.getByRole('button',{name:'保存并进入'}).click()}
+    await login()
+    const row=page.locator('.source-row')
+    await expect(row.locator('.source-report strong')).toHaveText('已抓取 · 4 个候选')
+    await row.locator('summary').click()
+    await expect(row).toContainText('2 小时')
+    await row.getByTitle('刷新 '+source.name,{exact:true}).click()
+    await expect(row.locator('.source-report strong')).toHaveText('检查失败 · 0 个候选')
+    await expect(row).toContainText('缓存已过期')
+    await expect(page.getByRole('alert')).toContainText('configured maximum age')
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth)).toBe(false)
+    await page.screenshot({path:testInfo.outputPath(`source-diagnostics-${width}.png`),fullPage:true})
+    const before=reads
+    await row.getByLabel('来源 URL').fill('https://changed.example.test/new-ips')
+    await expect(row.locator('.source-report')).toHaveCount(0)
+    await expect(row.getByTitle('刷新 '+source.name,{exact:true})).toBeDisabled()
+    expect(reads).toBe(before)
+    await page.getByRole('button',{name:'保存',exact:true}).click()
+    await expect(row.getByTitle('刷新 '+source.name,{exact:true})).toBeEnabled()
+    await expect(row.locator('.source-report')).toHaveCount(0)
+  })
+
+  test(`publication diagnostics survive reload and failed gates preserve published version at ${width}px`,async({page},testInfo)=>{
+    await page.setViewportSize({width,height:800})
+    let item:any={id:'official',name:'订阅质量验证',profileIds:['official'],family:'dual',scheme:'all',nodeLimit:50,minimumNodes:0,maxResultAgeHours:0,nodeCount:2,currentRevision:'published-before',revision:2}
+    const diagnostics={attempts:3,failures:{ws:1},sources:{fixture:{passed:2,failed:1,cancelled:0,attempts:3,failures:{ws:1}}},examples:[{endpoint:'https://[2001:db8:1234:5678:abcd:ef12:3456:789a]:8443',category:'ws'}]}
+    const report={candidates:4,filtered:1,wsPassed:2,wsAttempted:3,nodes:2,minimumNodes:0,maxResultAgeHours:0,diagnostics}
+    await page.route('**/api/subscriptions',route=>route.fulfill({json:{items:[item]}}))
+    await page.route('**/api/subscriptions/official',route=>{item={...route.request().postDataJSON(),revision:item.revision+1};return route.fulfill({json:item})})
+    await page.route('**/api/subscriptions/official/publication',route=>route.fulfill({json:{id:'published-before',sortMetric:'tcpMeanMs',subscriptionRevision:1,minimumNodes:0,maxResultAgeHours:0,sources:[],diagnostics:report}}))
+    await page.route('**/api/subscriptions/official/generate',route=>route.fulfill({status:422,json:{error:{message:'最低有效节点数不足，保留已发布版本'},report:{...report,wsPassed:0,nodes:0,minimumNodes:2,diagnostics:{...diagnostics,failures:{ws:3},sources:{fixture:{passed:0,failed:3,cancelled:0,attempts:3,failures:{ws:3}}}}}}}))
+    const login=async()=>{await page.getByLabel('Token',{exact:true}).fill('fixture8');await page.getByLabel('确认 Token').fill('fixture8');await page.getByRole('button',{name:'保存并进入'}).click()}
+    await page.goto('/subscriptions');await login()
+    const published=page.locator('details[aria-label="已发布版本检查"]')
+    await published.locator('summary').first().click()
+    await expect(published).toContainText('WS 通过 2 / 3')
+    await page.getByRole('button',{name:'编辑配置'}).click()
+    const editor=page.getByRole('dialog',{name:'编辑订阅配置'})
+    await editor.getByLabel('最低有效节点数（0 不限）').fill('2')
+    await editor.getByLabel('结果最大年龄（小时，0 不限）').fill('24')
+    await editor.getByRole('button',{name:'保存配置'}).click()
+    await expect(editor).toHaveCount(0)
+    expect(item.minimumNodes).toBe(2);expect(item.maxResultAgeHours).toBe(24)
+    await page.getByRole('button',{name:'从已保存 IP 生成'}).click()
+    await expect(page.getByRole('alert')).toContainText('最低有效节点数不足')
+    const attempt=page.getByRole('region',{name:'本次发布检查'})
+    await expect(attempt).toContainText('WS 通过 0 / 3')
+    await attempt.locator('summary').click()
+    await expect(attempt).toContainText('WebSocket 升级失败：3 次')
+    await expect(published).toContainText('WS 通过 2 / 3')
+    await expect(page.getByText('published-before',{exact:true})).toBeVisible()
+    expect(item.currentRevision).toBe('published-before')
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth)).toBe(false)
+    await page.screenshot({path:testInfo.outputPath(`publication-diagnostics-${width}.png`),fullPage:true})
+    await page.reload();await login()
+    await published.locator('summary').first().click()
+    await expect(published).toContainText('WS 通过 2 / 3')
+    await expect(page.getByRole('region',{name:'本次发布检查'})).toHaveCount(0)
   })
 }
 

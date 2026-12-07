@@ -24,6 +24,14 @@ func operation(dir string, args []string) error {
 	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	profile := f.String("profile", "official", "official | relay")
 	format := f.String("format", "txt", "txt | csv | json")
+	runID := f.String("run", "", "saved result run ID")
+	endpoints := f.String("endpoints", "", "comma-separated scheme://IP:port endpoints for retest")
+	resultRegion := f.String("region", "", "result region name or colo")
+	maxLatency := f.Float64("max-latency", 0, "maximum latency in ms (0 disables)")
+	metric := f.String("metric", "tcpMeanMs", "result latency metric")
+	family := f.String("family", "", "result address family")
+	scheme := f.String("scheme", "", "result scheme")
+	port := f.String("port", "", "result port")
 	publish := f.Bool("publish", false, "publish subscriptions after optimization")
 	asJSON := f.Bool("json", false, "JSON output")
 	detach := f.Bool("detach", false, "return after starting task")
@@ -58,7 +66,7 @@ func operation(dir string, args []string) error {
 		return err
 	}
 	switch args[0] {
-	case "optimize":
+	case "optimize", "retest":
 		config, err := c.Request("GET", "/api/config", nil)
 		if err != nil {
 			return err
@@ -69,7 +77,18 @@ func operation(dir string, args []string) error {
 		if err = json.Unmarshal(config, &cfg); err != nil {
 			return err
 		}
-		data, err := c.Request("POST", "/api/jobs", map[string]any{"profileId": *profile, "configRevision": cfg.Revision, "publishSubscriptions": *publish})
+		request := map[string]any{"profileId": *profile, "configRevision": cfg.Revision, "publishSubscriptions": *publish}
+		if args[0] == "retest" {
+			if *runID == "" || strings.TrimSpace(*endpoints) == "" {
+				return errors.New("retest requires --run ID and --endpoints scheme://IP:port,...")
+			}
+			keys := strings.Split(*endpoints, ",")
+			for i := range keys {
+				keys[i] = strings.TrimSpace(keys[i])
+			}
+			request["retest"] = map[string]any{"runId": *runID, "endpoints": keys}
+		}
+		data, err := c.Request("POST", "/api/jobs", request)
 		if err != nil {
 			return err
 		}
@@ -121,7 +140,8 @@ func operation(dir string, args []string) error {
 			}
 		}
 	case "results":
-		data, err := c.Request("GET", "/api/results/export?profile="+url.QueryEscape(*profile)+"&format="+url.QueryEscape(*format), nil)
+		query := url.Values{"profile": {*profile}, "format": {*format}, "run": {*runID}, "region": {*resultRegion}, "maxLatencyMs": {fmt.Sprint(*maxLatency)}, "metric": {*metric}, "family": {*family}, "scheme": {*scheme}, "port": {*port}}
+		data, err := c.Request("GET", "/api/results/export?"+query.Encode(), nil)
 		if err == nil {
 			_, err = os.Stdout.Write(data)
 		}

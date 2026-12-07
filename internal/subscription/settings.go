@@ -33,7 +33,7 @@ func ValidateSettings(items []Subscription) error {
 		if err != nil || len(key) != 32 || ids[s.ID] || keys[s.Key] || s.Revision < 1 || s.Revision == math.MaxInt64 {
 			return errors.New("invalid or duplicate subscription ID/key/revision")
 		}
-		if s.CurrentRevision != "" || s.GeneratedAt != nil || s.NodeCount != 0 {
+		if s.CurrentRevision != "" || s.GeneratedAt != nil || s.NodeCount != 0 || s.GenerationReport != nil {
 			return errors.New("backup must not include subscription publication state")
 		}
 		ids[s.ID], keys[s.Key] = true, true

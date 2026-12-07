@@ -4,6 +4,7 @@ import { HardDrive, RefreshCw, Trash2 } from '@lucide/vue'
 import { api } from '../api'
 import { notify, reportError } from '../feedback'
 import EditorDialog from './EditorDialog.vue'
+import RetentionPolicy from './RetentionPolicy.vue'
 
 type HistoryItem = { id: string; kind: 'result' | 'subscription' | 'update'; label: string; profileId?: string; createdAt: string; bytes: number }
 const items = ref<HistoryItem[]>([])
@@ -67,6 +68,7 @@ onMounted(() => act(load))
 </script>
 
 <template>
+  <RetentionPolicy @cleaned="act(load)"/>
   <section class="section storage-section">
     <div class="section-title">
       <div><h2>历史数据</h2><small class="muted">{{items.length}} 项 · {{size(items.reduce((total,item)=>total+item.bytes,0))}}</small></div>

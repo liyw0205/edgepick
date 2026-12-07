@@ -95,6 +95,9 @@ func (c *Client) RequestReader(method, path string, payload io.Reader, contentTy
 	if strings.HasPrefix(path, "/api/backups") {
 		client.Timeout = 30 * time.Second
 	}
+	if strings.HasPrefix(path, "/api/storage/") {
+		client.Timeout = 2 * time.Minute
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err

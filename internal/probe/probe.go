@@ -8,7 +8,6 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -17,6 +16,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/liyw0205/edgepick/internal/config"
@@ -49,7 +50,16 @@ func (p Prober) client(c model.Candidate, options config.Optimization, sni strin
 		dial = (&net.Dialer{Timeout: time.Duration(options.ConnectTimeoutMs) * time.Millisecond}).DialContext
 	}
 	t := &http.Transport{Proxy: nil, DisableKeepAlives: true, ForceAttemptHTTP2: false, ResponseHeaderTimeout: time.Duration(options.ProbeTimeoutMs) * time.Millisecond, TLSHandshakeTimeout: time.Duration(options.ProbeTimeoutMs) * time.Millisecond, TLSClientConfig: &tls.Config{ServerName: sni, RootCAs: p.RootCAs, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}}, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-		return dial(ctx, "tcp", c.Address())
+		conn, err := dial(ctx, "tcp", c.Address())
+		if err != nil {
+			kind := "connect"
+			var timeout net.Error
+			if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &timeout) && timeout.Timeout() {
+				kind = "connect_timeout"
+			}
+			return conn, &Failure{Kind: kind, Cause: err}
+		}
+		return conn, nil
 	}}
 	return &http.Client{Transport: t, Timeout: time.Duration(options.ProbeTimeoutMs) * time.Millisecond, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, t
 }
@@ -61,13 +71,22 @@ func (p Prober) Sample(ctx context.Context, c model.Candidate, options config.Op
 	client, transport := p.client(c, options, host)
 	defer transport.CloseIdleConnections()
 	var sample model.Sample
+	var sampleMu sync.Mutex
+	var tlsStarted, tlsSucceeded atomic.Bool
 	var connectStart, tlsStart time.Time
 	start := time.Now()
-	trace := &httptrace.ClientTrace{ConnectStart: func(_, _ string) { connectStart = time.Now() }, ConnectDone: func(_, _ string, err error) {
+	trace := &httptrace.ClientTrace{ConnectStart: func(_, _ string) { sampleMu.Lock(); defer sampleMu.Unlock(); connectStart = time.Now() }, ConnectDone: func(_, _ string, err error) {
+		sampleMu.Lock()
+		defer sampleMu.Unlock()
 		if err == nil {
 			sample.TCPMs = duration(time.Since(connectStart))
 		}
-	}, TLSHandshakeStart: func() { tlsStart = time.Now() }, TLSHandshakeDone: func(tls.ConnectionState, error) { sample.TLSMs = duration(time.Since(tlsStart)) }, GotFirstResponseByte: func() { sample.TTFBMs = duration(time.Since(start)) }}
+	}, TLSHandshakeStart: func() { sampleMu.Lock(); defer sampleMu.Unlock(); tlsStarted.Store(true); tlsStart = time.Now() }, TLSHandshakeDone: func(_ tls.ConnectionState, err error) {
+		sampleMu.Lock()
+		defer sampleMu.Unlock()
+		tlsSucceeded.Store(err == nil)
+		sample.TLSMs = duration(time.Since(tlsStart))
+	}, GotFirstResponseByte: func() { sampleMu.Lock(); defer sampleMu.Unlock(); sample.TTFBMs = duration(time.Since(start)) }}
 	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), "GET", c.Scheme+"://"+host+"/cdn-cgi/trace", nil)
 	if err != nil {
 		return sample, "", netip.Addr{}, err
@@ -75,13 +94,32 @@ func (p Prober) Sample(ctx context.Context, c model.Candidate, options config.Op
 	req.Header.Set("User-Agent", "EdgePick/1")
 	resp, err := client.Do(req)
 	if err != nil {
-		return sample, "", netip.Addr{}, err
+		category := Category(err)
+		if tlsStarted.Load() && !tlsSucceeded.Load() {
+			if category == "request_timeout" {
+				category = "tls_timeout"
+			} else if category != "cancelled" {
+				category = "tls"
+			}
+		}
+		sampleMu.Lock()
+		defer sampleMu.Unlock()
+		return sample, "", netip.Addr{}, &Failure{Kind: category, Cause: err}
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4097))
+	sampleMu.Lock()
+	defer sampleMu.Unlock()
 	sample.TotalMs = duration(time.Since(start))
-	if err != nil || len(body) > 4096 || resp.StatusCode != 200 {
-		return sample, "", netip.Addr{}, errors.New("trace HTTP response invalid")
+	if resp.StatusCode != 200 {
+		return sample, "", netip.Addr{}, &Failure{Kind: "http_status"}
+	}
+	if err != nil || len(body) > 4096 {
+		category := Category(err)
+		if category == "unknown" {
+			category = "trace_response"
+		}
+		return sample, "", netip.Addr{}, &Failure{Kind: category, Cause: err}
 	}
 	fields := map[string]string{}
 	for _, line := range strings.Split(string(body), "\n") {
@@ -92,18 +130,24 @@ func (p Prober) Sample(ctx context.Context, c model.Candidate, options config.Op
 	}
 	exit, err := netip.ParseAddr(fields["ip"])
 	if err != nil || !regexp.MustCompile(`^[A-Z0-9]{3}$`).MatchString(fields["colo"]) {
-		return sample, "", netip.Addr{}, errors.New("trace missing valid ip or colo")
+		return sample, "", netip.Addr{}, &Failure{Kind: "trace_parse"}
 	}
 	return sample, fields["colo"], exit.Unmap(), nil
 }
 func (p Prober) Probe(ctx context.Context, c model.Candidate, options config.Optimization) (model.Result, error) {
-	result := model.Result{Candidate: c, Samples: []model.Sample{}}
+	result := model.Result{Candidate: c, Samples: []model.Sample{}, Diagnostics: &model.SampleDiagnostics{Failures: map[string]int{}}}
 	for i := 0; i < options.Samples; i++ {
-		sample, colo, exit, err := p.Sample(ctx, c, options)
 		if ctx.Err() != nil {
 			return result, ctx.Err()
 		}
+		sample, colo, exit, err := p.Sample(ctx, c, options)
+		result.Diagnostics.Attempts++
+		if ctx.Err() != nil {
+			result.Diagnostics.Failures[Category(ctx.Err())]++
+			return result, ctx.Err()
+		}
 		if err != nil {
+			result.Diagnostics.Failures[Category(err)]++
 			continue
 		}
 		result.Samples = append(result.Samples, sample)
@@ -163,7 +207,7 @@ func (p Prober) VerifyWS(ctx context.Context, c model.Candidate, options config.
 	defer resp.Body.Close()
 	sum := sha1.Sum([]byte(encoded + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
 	if resp.StatusCode != 101 || !strings.EqualFold(resp.Header.Get("Upgrade"), "websocket") || resp.Header.Get("Sec-WebSocket-Accept") != base64.StdEncoding.EncodeToString(sum[:]) {
-		return fmt.Errorf("WS upgrade rejected (HTTP %d)", resp.StatusCode)
+		return &Failure{Kind: "ws"}
 	}
 	return nil
 }

@@ -1,13 +1,25 @@
 package jobs
 
-import "fmt"
+import (
+	"fmt"
+	"github.com/liyw0205/edgepick/internal/model"
+)
 
 type PublicationItem struct {
-	SubscriptionID string `json:"subscriptionId"`
-	Name           string `json:"name"`
-	State          string `json:"state"`
-	PublicationID  string `json:"publicationId,omitempty"`
-	Error          string `json:"error,omitempty"`
+	SubscriptionID string                        `json:"subscriptionId"`
+	Name           string                        `json:"name"`
+	State          string                        `json:"state"`
+	PublicationID  string                        `json:"publicationId,omitempty"`
+	Error          string                        `json:"error,omitempty"`
+	Report         *model.PublicationDiagnostics `json:"report,omitempty"`
+}
+
+func clonePublicationItems(items []PublicationItem) []PublicationItem {
+	out := append([]PublicationItem{}, items...)
+	for i := range out {
+		out[i].Report = out[i].Report.Clone()
+	}
+	return out
 }
 
 type Publication struct {

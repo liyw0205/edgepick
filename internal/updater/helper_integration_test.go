@@ -22,6 +22,7 @@ import (
 	"github.com/liyw0205/edgepick/internal/app"
 	"github.com/liyw0205/edgepick/internal/config"
 	"github.com/liyw0205/edgepick/internal/model"
+	"github.com/liyw0205/edgepick/internal/restart"
 	"github.com/liyw0205/edgepick/internal/server"
 	"github.com/liyw0205/edgepick/internal/service"
 	"github.com/liyw0205/edgepick/internal/store"
@@ -31,6 +32,13 @@ import (
 // The test executable doubles as two release versions and a failing migration.
 func TestMain(m *testing.M) {
 	args := os.Args[1:]
+	if len(args) == 2 && args[0] == "__restart-helper" {
+		if err := restart.RunHelper(os.Getenv("EDGEPICK_RESTART_DIR"), args[1]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if len(args) == 2 && args[0] == "__update-helper" {
 		if err := updater.RunHelper(os.Getenv("EDGEPICK_UPDATE_DIR"), args[1]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -86,6 +94,9 @@ func fixtureServe(dir string) error {
 		return err
 	}
 	defer a.Close()
+	if blocked, err := os.ReadFile(filepath.Join(dir, "fixture-restart-fail-port")); err == nil && (strings.TrimSpace(string(blocked)) == "all" || strings.TrimSpace(string(blocked)) == strconv.Itoa(a.Config().Server.Port)) {
+		return fmt.Errorf("fixture listener startup failed")
+	}
 	listener, err := net.Listen("tcp", a.Config().Server.Address())
 	if err != nil {
 		return err

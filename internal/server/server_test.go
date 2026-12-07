@@ -208,7 +208,7 @@ func TestSubscriptionProtocolRoutes(t *testing.T) {
 		}
 		if path == "/api/subscriptions/official/publication" {
 			var info map[string]json.RawMessage
-			if err := json.Unmarshal(w.Body.Bytes(), &info); err != nil || len(info) != 4 || info["sources"] == nil || info["sortMetric"] == nil || strings.Contains(w.Body.String(), key) {
+			if err := json.Unmarshal(w.Body.Bytes(), &info); err != nil || len(info) != 7 || info["sources"] == nil || info["sortMetric"] == nil || info["minimumNodes"] == nil || info["maxResultAgeHours"] == nil || info["diagnostics"] == nil || strings.Contains(w.Body.String(), key) {
 				t.Fatalf("unsafe or incomplete publication metadata: %s", w.Body)
 			}
 		} else if path != "/api/update/sources" && (!strings.Contains(w.Body.String(), "中国香港") || !strings.Contains(w.Body.String(), `"source":"official"`)) {

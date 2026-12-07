@@ -254,15 +254,23 @@ func (m *Manager) Remove(dataDir, executable string) error {
 
 // The helper must live outside the service cgroup, which systemd cleans up on exit.
 func (m *Manager) LaunchHelper(executable, helper, dataDir, id string) (bool, error) {
+	return m.launchHelper(executable, helper, dataDir, id, "update", "EDGEPICK_UPDATE_DIR", "__update-helper")
+}
+
+func (m *Manager) LaunchRestartHelper(executable, dataDir, id string) (bool, error) {
+	return m.launchHelper(executable, executable, dataDir, id, "restart", "EDGEPICK_RESTART_DIR", "__restart-helper")
+}
+
+func (m *Manager) launchHelper(executable, helper, dataDir, id, kind, env, command string) (bool, error) {
 	if !m.Matches(dataDir, executable) || !m.Active(dataDir) {
 		return false, nil
 	}
-	args := []string{"--quiet", "--collect", "--unit=edgepick-update-" + id, "--property=Type=exec", "--setenv=EDGEPICK_UPDATE_DIR=" + dataDir}
+	args := []string{"--quiet", "--collect", "--unit=edgepick-" + kind + "-" + id, "--property=Type=exec", "--setenv=" + env + "=" + dataDir}
 	if m.scope == "user" {
 		args = append([]string{"--user"}, args...)
 		args = append(args, "--setenv=XDG_CONFIG_HOME="+m.configHome)
 	}
-	args = append(args, "--", helper, "__update-helper", id)
+	args = append(args, "--", helper, command, id)
 	_, err := m.run("systemd-run", args...)
 	return true, err
 }

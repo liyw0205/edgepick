@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/liyw0205/edgepick/internal/config"
+	"github.com/liyw0205/edgepick/internal/download"
+	"github.com/liyw0205/edgepick/internal/maintenance"
 	"github.com/liyw0205/edgepick/internal/model"
 	"github.com/liyw0205/edgepick/internal/optimizer"
 	"github.com/liyw0205/edgepick/internal/probe"
@@ -23,35 +25,41 @@ import (
 var ErrBusy = errors.New("another optimization is running")
 
 type Job struct {
-	ID                   string             `json:"id"`
-	ProfileID            string             `json:"profileId"`
-	State                string             `json:"state"`
-	Stage                string             `json:"stage"`
-	ConfigRevision       int64              `json:"configRevision"`
-	StartedAt            time.Time          `json:"startedAt"`
-	FinishedAt           *time.Time         `json:"finishedAt,omitempty"`
-	Progress             optimizer.Progress `json:"progress"`
-	Warnings             []string           `json:"warnings"`
-	Error                string             `json:"error,omitempty"`
-	ResultCount          int                `json:"resultCount"`
-	ResultsSaved         bool               `json:"resultsSaved"`
-	Publication          *Publication       `json:"publication,omitempty"`
-	PublishSubscriptions bool               `json:"publishSubscriptions"`
-	RequestKey           string             `json:"requestKey,omitempty"`
+	ID                   string                `json:"id"`
+	OriginRunID          string                `json:"originRunId,omitempty"`
+	ProfileID            string                `json:"profileId"`
+	State                string                `json:"state"`
+	Stage                string                `json:"stage"`
+	ConfigRevision       int64                 `json:"configRevision"`
+	StartedAt            time.Time             `json:"startedAt"`
+	FinishedAt           *time.Time            `json:"finishedAt,omitempty"`
+	Progress             optimizer.Progress    `json:"progress"`
+	Warnings             []string              `json:"warnings"`
+	SourceReports        []model.SourceReport  `json:"sourceReports,omitempty"`
+	Counts               *model.StageCounts    `json:"counts,omitempty"`
+	Download             *model.DownloadReport `json:"download,omitempty"`
+	Error                string                `json:"error,omitempty"`
+	ResultCount          int                   `json:"resultCount"`
+	ResultsSaved         bool                  `json:"resultsSaved"`
+	Publication          *Publication          `json:"publication,omitempty"`
+	PublishSubscriptions bool                  `json:"publishSubscriptions"`
+	RequestKey           string                `json:"requestKey,omitempty"`
 }
 type Manager struct {
-	mu        sync.Mutex
-	store     *store.Store
-	jobs      []Job
-	active    string
-	cancel    context.CancelFunc
-	wg        sync.WaitGroup
-	closing   bool
-	Probe     optimizer.ProbeFunc
-	Fetcher   source.Fetcher
-	OnPublish func(context.Context, config.Config, string, func([]PublicationItem) error) ([]PublicationItem, error)
-	Families  func() (bool, bool)
-	Blocked   func() bool
+	mu          sync.Mutex
+	store       *store.Store
+	jobs        []Job
+	active      string
+	cancel      context.CancelFunc
+	wg          sync.WaitGroup
+	closing     bool
+	Probe       optimizer.ProbeFunc
+	Fetcher     source.Fetcher
+	Downloader  download.Tester
+	OnPublish   func(context.Context, config.Config, string, func([]PublicationItem) error) ([]PublicationItem, error)
+	Families    func() (bool, bool)
+	Blocked     func() bool
+	Maintenance *maintenance.Coordinator
 }
 
 func Open(s *store.Store) (*Manager, error) {
@@ -78,13 +86,32 @@ func Open(s *store.Store) (*Manager, error) {
 }
 func (m *Manager) persist() error { return m.store.WriteJSON("state/jobs.json", m.jobs) }
 func clone(j Job) Job {
+	j.Download = j.Download.Clone()
 	j.Warnings = append([]string{}, j.Warnings...)
+	j.SourceReports = model.CloneSourceReports(j.SourceReports)
+	j.Progress = j.Progress.Clone()
+	if j.Counts != nil {
+		counts := *j.Counts
+		j.Counts = &counts
+	}
 	if j.Publication != nil {
 		p := *j.Publication
-		p.Items = append([]PublicationItem{}, p.Items...)
+		p.Items = clonePublicationItems(p.Items)
 		j.Publication = &p
 	}
 	return j
+}
+
+func (m *Manager) recordSourceReport(id string, report model.SourceReport) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.jobs {
+		if m.jobs[i].ID == id {
+			m.jobs[i].SourceReports = append(m.jobs[i].SourceReports, report)
+			return m.persist()
+		}
+	}
+	return os.ErrNotExist
 }
 func (m *Manager) List() []Job {
 	m.mu.Lock()
@@ -133,6 +160,28 @@ func (m *Manager) Start(c config.Config, profile string, publish ...bool) (Job, 
 	return m.StartKey(c, profile, p, "")
 }
 func (m *Manager) StartKey(c config.Config, profile string, publish bool, key string) (Job, error) {
+	return m.start(c, profile, publish, key, "", nil)
+}
+
+// StartRetest uses only endpoints from an immutable saved snapshot.
+func (m *Manager) StartRetest(c config.Config, profile, runID string, endpoints []string, publish bool) (Job, error) {
+	if runID == "" || len(endpoints) == 0 || len(endpoints) > 1000 {
+		return Job{}, errors.New("retest requires a saved run and between 1 and 1000 endpoints")
+	}
+	return m.start(c, profile, publish, "", runID, endpoints)
+}
+
+func (m *Manager) start(c config.Config, profile string, publish bool, key, origin string, endpoints []string) (Job, error) {
+	release, err := m.Maintenance.Work()
+	if err != nil {
+		return Job{}, err
+	}
+	started := false
+	defer func() {
+		if !started {
+			release()
+		}
+	}()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.Blocked != nil && m.Blocked() {
@@ -154,9 +203,21 @@ func (m *Manager) StartKey(c config.Config, profile string, publish bool, key st
 	if _, ok := c.Profiles[profile]; !ok {
 		return Job{}, errors.New("unknown profile")
 	}
+	var candidates []model.Candidate
+	if origin != "" {
+		var err error
+		candidates, err = m.retestCandidates(c.Profiles[profile], profile, origin, endpoints)
+		if err != nil {
+			return Job{}, err
+		}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	j := Job{ID: time.Now().UTC().Format("20060102T150405") + "-" + store.Secret()[:12], ProfileID: profile, State: "running", Stage: "fetch", ConfigRevision: c.Revision, StartedAt: time.Now().UTC(), Warnings: []string{}}
+	j := Job{ID: time.Now().UTC().Format("20060102T150405") + "-" + store.Secret()[:12], ProfileID: profile, State: "running", Stage: "fetch", ConfigRevision: c.Revision, StartedAt: time.Now().UTC(), Warnings: []string{}, SourceReports: []model.SourceReport{}}
 	j.PublishSubscriptions = publish
+	j.OriginRunID = origin
+	if origin != "" {
+		j.Stage = "probe"
+	}
 	if publish {
 		j.Publication = &Publication{State: "pending", Items: []PublicationItem{}}
 	}
@@ -178,7 +239,8 @@ func (m *Manager) StartKey(c config.Config, profile string, publish bool, key st
 	m.active = j.ID
 	m.cancel = cancel
 	m.wg.Add(1)
-	go func() { defer m.wg.Done(); defer cancel(); m.run(ctx, c.Clone(), j) }()
+	started = true
+	go func() { defer m.wg.Done(); defer release(); defer cancel(); m.run(ctx, c.Clone(), j, candidates) }()
 	return clone(j), nil
 }
 func (m *Manager) edit(id string, fn func(*Job)) {
@@ -231,7 +293,7 @@ func (m *Manager) finish(id string, err error, count int) {
 	m.active = ""
 	m.cancel = nil
 }
-func (m *Manager) run(ctx context.Context, c config.Config, j Job) {
+func (m *Manager) run(ctx context.Context, c config.Config, j Job, candidates []model.Candidate) {
 	p := c.Profiles[j.ProfileID]
 	options := c.Optimization
 	probeFunc := m.Probe
@@ -240,6 +302,7 @@ func (m *Manager) run(ctx context.Context, c config.Config, j Job) {
 	}
 	seed := time.Now().UnixNano()
 	var warnings []string
+	m.edit(j.ID, func(job *Job) { job.Counts = &model.StageCounts{} })
 	ipv4, ipv6 := true, true
 	if m.Families != nil {
 		ipv4, ipv6 = m.Families()
@@ -248,83 +311,126 @@ func (m *Manager) run(ctx context.Context, c config.Config, j Job) {
 		m.finish(j.ID, errors.New("no route for selected address family; previous results preserved"), 0)
 		return
 	}
-	var candidates []model.Candidate
-	selected := map[string]bool{}
-	for _, id := range p.SourceIDs {
-		selected[id] = true
-	}
-	selectedSources := []config.Source{}
-	for _, s := range c.Sources {
-		if !s.Enabled || !selected[s.ID] {
-			continue
+	var sourceReports []model.SourceReport
+	if j.OriginRunID == "" {
+		selected := map[string]bool{}
+		for _, id := range p.SourceIDs {
+			selected[id] = true
 		}
-		if j.ProfileID == "official" && s.Kind != "official" {
-			continue
-		}
-		if j.ProfileID == "relay" && s.Kind == "official" {
-			continue
-		}
-		// Avoid downloading an unselected address family's official list.
-		if s.ID == "official-v6" && p.Family == "ipv4" || s.ID == "official-v4" && p.Family == "ipv6" {
-			continue
-		}
-		selectedSources = append(selectedSources, s)
-	}
-	if len(selectedSources) == 0 {
-		m.finish(j.ID, errors.New("no enabled sources selected; previous results preserved"), 0)
-		return
-	}
-	sourceLimit := options.CandidateLimitPerFamily
-	if j.ProfileID == "relay" {
-		sourceLimit = (options.CandidateLimitPerFamily + len(selectedSources) - 1) / len(selectedSources)
-	}
-	if sourceLimit < 1 {
-		sourceLimit = 1
-	}
-	for _, s := range selectedSources {
-		parsed, warning, err := m.Fetcher.Load(ctx, s, p, sourceLimit, seed)
-		if err != nil {
-			if ctx.Err() != nil {
-				m.finish(j.ID, ctx.Err(), 0)
-				return
-			}
-			warnings = append(warnings, s.Name+": "+err.Error())
-			continue
-		}
-		if warning != "" {
-			warnings = append(warnings, s.Name+": "+warning)
-		}
-		if len(parsed.Diagnostics) > 0 {
-			warnings = append(warnings, fmt.Sprintf("%s: ignored %d invalid entries", s.Name, len(parsed.Diagnostics)))
-		}
-		for _, candidate := range parsed.Candidates {
-			if !ipv4 && candidate.IP.Is4() || !ipv6 && candidate.IP.Is6() {
+		selectedSources := []config.Source{}
+		for _, s := range c.Sources {
+			if !s.Enabled || !selected[s.ID] {
 				continue
 			}
-			candidates = append(candidates, candidate)
+			if j.ProfileID == "official" && s.Kind != "official" {
+				continue
+			}
+			if j.ProfileID == "relay" && s.Kind == "official" {
+				continue
+			}
+			// Avoid downloading an unselected address family's official list.
+			if s.ID == "official-v6" && p.Family == "ipv4" || s.ID == "official-v4" && p.Family == "ipv6" {
+				continue
+			}
+			selectedSources = append(selectedSources, s)
 		}
+		if len(selectedSources) == 0 {
+			m.finish(j.ID, errors.New("no enabled sources selected; previous results preserved"), 0)
+			return
+		}
+		m.edit(j.ID, func(job *Job) { job.Counts.SourcesSelected = len(selectedSources) })
+		sourceLimit := options.CandidateLimitPerFamily
+		if j.ProfileID == "relay" {
+			sourceLimit = (options.CandidateLimitPerFamily + len(selectedSources) - 1) / len(selectedSources)
+		}
+		if sourceLimit < 1 {
+			sourceLimit = 1
+		}
+		for _, s := range selectedSources {
+			maxCacheAge := time.Duration(options.SourceCacheMaxAgeHours) * time.Hour
+			parsed, warning, err := m.Fetcher.LoadWithPolicy(ctx, s, p, sourceLimit, seed, maxCacheAge)
+			m.edit(j.ID, func(job *Job) {
+				if err == nil {
+					job.Counts.SourcesSucceeded++
+				} else {
+					job.Counts.SourcesFailed++
+				}
+				if parsed.Report != nil && parsed.Report.CacheUsed {
+					job.Counts.SourcesCached++
+				}
+				job.Counts.ParsedCandidates += len(parsed.Candidates)
+			})
+			if parsed.Report != nil {
+				sourceReports = append(sourceReports, *parsed.Report)
+				if reportErr := m.recordSourceReport(j.ID, *parsed.Report); reportErr != nil {
+					m.finish(j.ID, fmt.Errorf("cannot persist source report: %w", reportErr), 0)
+					return
+				}
+			}
+			if err != nil {
+				if ctx.Err() != nil {
+					m.finish(j.ID, ctx.Err(), 0)
+					return
+				}
+				warnings = append(warnings, s.Name+": "+err.Error())
+				continue
+			}
+			if warning != "" {
+				warnings = append(warnings, s.Name+": "+warning)
+			}
+			if len(parsed.Diagnostics) > 0 {
+				warnings = append(warnings, fmt.Sprintf("%s: ignored %d invalid entries", s.Name, len(parsed.Diagnostics)))
+			}
+			for _, candidate := range parsed.Candidates {
+				if !ipv4 && candidate.IP.Is4() || !ipv6 && candidate.IP.Is6() {
+					continue
+				}
+				candidates = append(candidates, candidate)
+			}
+		}
+		if p.Family == "dual" {
+			if !ipv4 {
+				warnings = append(warnings, "IPv4 route unavailable; IPv4 candidates skipped")
+			}
+			if !ipv6 {
+				warnings = append(warnings, "IPv6 route unavailable; IPv6 candidates skipped")
+			}
+		}
+		candidates = source.LimitFamilies(candidates, options.CandidateLimitPerFamily, seed)
 	}
-	if p.Family == "dual" {
-		if !ipv4 {
-			warnings = append(warnings, "IPv4 route unavailable; IPv4 candidates skipped")
-		}
-		if !ipv6 {
-			warnings = append(warnings, "IPv6 route unavailable; IPv6 candidates skipped")
-		}
-	}
-	candidates = source.LimitFamilies(candidates, options.CandidateLimitPerFamily, seed)
+	m.edit(j.ID, func(job *Job) { job.Counts.Candidates = len(candidates) })
 	if len(candidates) == 0 {
 		m.edit(j.ID, func(job *Job) { job.Warnings = warnings })
 		m.finish(j.ID, errors.New("no candidates; previous results preserved"), 0)
 		return
 	}
 	m.edit(j.ID, func(job *Job) { job.Stage = "probe"; job.Warnings = warnings; job.Progress.Total = len(candidates) })
-	results, err := optimizer.Run(ctx, candidates, options, probeFunc, func(p optimizer.Progress) { m.edit(j.ID, func(job *Job) { job.Progress = p }) })
+	results, err := optimizer.Run(ctx, candidates, options, probeFunc, func(p optimizer.Progress) {
+		m.edit(j.ID, func(job *Job) {
+			job.Progress = p
+			job.Counts.ProbePassed, job.Counts.ProbeFailed, job.Counts.ProbeCancelled = p.Passed, p.Failed, p.Cancelled
+		})
+	})
 	if err != nil {
 		m.finish(j.ID, err, 0)
 		return
 	}
+	results = optimizer.Filter(results, p, options.SortMetric)
+	m.edit(j.ID, func(job *Job) { job.Counts.QualityFiltered = job.Counts.ProbePassed - len(results) })
+	var downloadReport *model.DownloadReport
+	if options.Download.Enabled {
+		m.edit(j.ID, func(job *Job) { job.Stage = "download" })
+		results, downloadReport, err = m.Downloader.Run(ctx, results, options.Download, func(report *model.DownloadReport) { m.edit(j.ID, func(job *Job) { job.Download = report }) })
+		if err != nil {
+			m.finish(j.ID, err, 0)
+			return
+		}
+	}
 	results = optimizer.Rank(results, options.SortMetric, options.TopN, options.PerRegionLimit)
+	m.edit(j.ID, func(job *Job) {
+		job.Counts.Retained = len(results)
+		job.Counts.Filtered = job.Counts.ProbePassed - len(results)
+	})
 	if len(results) == 0 {
 		m.finish(j.ID, errors.New("no endpoint passed validation; previous results preserved"), 0)
 		return
@@ -338,9 +444,17 @@ func (m *Manager) run(ctx context.Context, c config.Config, j Job) {
 		results[i].Region = region.Name(results[i].Colo)
 		results[i].Source = j.ProfileID
 	}
-	snapshot := model.Snapshot{RunID: j.ID, ProfileID: j.ProfileID, ConfigRevision: c.Revision, StartedAt: j.StartedAt, FinishedAt: time.Now().UTC(), Seed: seed, Total: len(candidates), Results: results, Warnings: warnings}
+	snapshot := model.Snapshot{RunID: j.ID, ProfileID: j.ProfileID, ConfigRevision: c.Revision, StartedAt: j.StartedAt, FinishedAt: time.Now().UTC(), Seed: seed, Total: len(candidates), Results: results, Warnings: warnings, SourceReports: sourceReports}
 	snapshot.SortMetric = options.SortMetric
+	snapshot.OriginRunID = j.OriginRunID
 	snapshot.Parameters = &model.RunParameters{Optimization: options, Profile: p}
+	if options.Download.Enabled {
+		snapshot.Parameters.Optimization.Download = options.Download.Effective()
+	}
+	snapshot.Parameters.Optimization.Download = snapshot.Parameters.Optimization.Download.Redacted()
+	snapshot.Download = downloadReport
+	finishedProbe, _ := m.Get(j.ID)
+	snapshot.Counts, snapshot.Diagnostics = finishedProbe.Counts, finishedProbe.Progress.Diagnostics
 	if err = m.publish(ctx, snapshot); err != nil {
 		m.finish(j.ID, err, 0)
 		return
@@ -364,7 +478,7 @@ func (m *Manager) publishSubscriptions(ctx context.Context, c config.Config, j J
 		for i := range m.jobs {
 			if m.jobs[i].ID == j.ID {
 				m.jobs[i].Stage = "subscriptions"
-				m.jobs[i].Publication = &Publication{State: "running", Items: append([]PublicationItem{}, items...)}
+				m.jobs[i].Publication = &Publication{State: "running", Items: clonePublicationItems(items)}
 				return m.persist()
 			}
 		}
@@ -375,7 +489,7 @@ func (m *Manager) publishSubscriptions(ctx context.Context, c config.Config, j J
 	if m.OnPublish != nil {
 		items, err = m.OnPublish(ctx, c, j.ProfileID, report)
 	}
-	p := &Publication{Items: append([]PublicationItem{}, items...)}
+	p := &Publication{Items: clonePublicationItems(items)}
 	resultErr := p.complete()
 	if err != nil {
 		p.State = "failed"

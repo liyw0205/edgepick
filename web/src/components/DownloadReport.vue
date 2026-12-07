@@ -1,0 +1,12 @@
+<script setup lang="ts">
+import { failureName } from '../diagnostics'
+defineProps<{report?:any}>()
+const states:Record<string,string>={passed:'通过',failed:'失败',not_tested:'未测试',cancelled:'已取消',budget_exhausted:'预算耗尽'}
+const stops:Record<string,string>={source_unavailable:'测速源预检失败',rate_limited:'上游限流',byte_budget:'任务流量上限',time_budget:'任务时间上限',candidate_limit:'候选数量上限',cancelled:'已取消',complete:'响应结束',byte_limit:'端点流量上限',time_limit:'端点采样时间'}
+</script>
+<template>
+  <details v-if="report" class="diagnostics"><summary>下载测试记录</summary>
+    <dl class="details"><div><dt>测速源预检</dt><dd>{{states[report.preflight.state]||report.preflight.state}}<span v-if="report.preflight.category"> · {{failureName(report.preflight.category)}}</span></dd></div><div><dt>通过 / 失败 / 取消</dt><dd>{{report.passed}} / {{report.failed}} / {{report.cancelled}}</dd></div><div><dt>未完成 / 全部候选</dt><dd>{{report.notTested}} / {{report.eligible}}</dd></div><div><dt>正文读取 / 阶段耗时</dt><dd>{{(report.bytes/1048576).toFixed(3)}} MiB / {{(report.elapsedMs/1000).toFixed(2)}} s</dd></div><div v-if="report.stopReason"><dt>停止原因</dt><dd>{{stops[report.stopReason]||report.stopReason}}</dd></div></dl>
+    <div v-if="report.items?.length" class="table-scroll"><table><thead><tr><th>端点</th><th>状态</th><th>下载吞吐</th><th>实收正文</th><th>采样时间</th><th>原因</th></tr></thead><tbody><tr v-for="item in report.items" :key="item.endpoint"><td class="mono ip-cell">{{item.endpoint}}</td><td>{{states[item.state]||item.state}}</td><td>{{item.state==='passed'?item.mibps.toFixed(3)+' MiB/s':'未合格'}}</td><td>{{item.bytes}} B</td><td>{{item.elapsedMs.toFixed(1)}} ms</td><td>{{item.category?failureName(item.category):stops[item.stopReason]||''}}</td></tr></tbody></table></div>
+  </details>
+</template>

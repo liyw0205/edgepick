@@ -1,15 +1,35 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { onUnmounted, ref, watch } from 'vue'
 import { FileUp, Plus, RefreshCw, Save, Trash2 } from '@lucide/vue'
-import { api } from '../api'
+import { api, APIError } from '../api'
 import { notify, reportError } from '../feedback'
 import EditorDialog from './EditorDialog.vue'
+import SourceReports from './SourceReports.vue'
+import { sourceStates } from '../diagnostics'
 
 const props = defineProps<{config:any}>(), emit = defineEmits<{updated:[config:any]}>()
 const busy = ref(false), creating = ref(false), preview = ref<any>(null)
+const reports = ref<Record<string, any>>({})
+const savedIdentities = ref<Record<string, string>>({})
 const emptyDraft = () => ({name:'', kind:'relay-json', url:'', content:''})
 const draft = ref(emptyDraft())
 const builtins = ['official-v4', 'official-v6', 'builtin-relay']
+const identity = (source:any) => JSON.stringify([source.id, source.url || '', source.kind])
+const isSaved = (source:any) => savedIdentities.value[source.id] === identity(source)
+let reportController:AbortController|undefined
+async function loadReports() {
+  reportController?.abort()
+  const controller = new AbortController()
+  reportController = controller
+  try {
+    const result = await api('sources', 'GET', undefined, controller.signal)
+    if (controller.signal.aborted) return
+    savedIdentities.value = Object.fromEntries(result.items.map((source:any) => [source.id, identity(source)]))
+    reports.value = result.reports || {}
+  } catch(error) { if (!controller.signal.aborted) reportError(error) }
+}
+watch(() => props.config, () => { reports.value = {}; savedIdentities.value = {}; void loadReports() }, {immediate:true})
+onUnmounted(() => reportController?.abort())
 
 function openEditor() {
   draft.value = emptyDraft()
@@ -64,8 +84,15 @@ function check() {
 }
 function refreshSource(id:string) {
   return act(async () => {
-    const result = await api(`sources/${encodeURIComponent(id)}/refresh`, 'POST')
-    notify(`已拉取 ${result.candidateCount} 个候选${result.warning ? '；' + result.warning : ''}`)
+    reportController?.abort()
+    try {
+      const result = await api(`sources/${encodeURIComponent(id)}/refresh`, 'POST')
+      reports.value = {...reports.value, [id]: result.report}
+      notify(`来源检查完成：${result.candidateCount} 个候选${result.warning ? '；' + result.warning : ''}`)
+    } catch (error) {
+      if (error instanceof APIError && error.details.report) reports.value = {...reports.value, [id]: error.details.report}
+      throw error
+    }
   })
 }
 function upload(event:Event) {
@@ -93,8 +120,12 @@ function upload(event:Event) {
       <span class="muted">{{source.kind}}</span>
       <p v-if="builtins.includes(source.id)" class="mono">{{source.url}}</p>
       <label v-else class="source-url">来源 URL<input v-model="source.url" type="url" :disabled="busy" placeholder="留空表示使用内置文本"/></label>
+      <div v-if="isSaved(source) && reports[source.id]" class="source-report" aria-live="polite">
+        <strong>{{sourceStates[reports[source.id].status] || reports[source.id].status}} · {{reports[source.id].candidateCount}} 个候选</strong>
+        <SourceReports :reports="[reports[source.id]]"/>
+      </div>
       <span class="row source-tools">
-        <button class="icon-button" :title="`刷新 ${source.name}`" :disabled="busy" @click="refreshSource(source.id)"><RefreshCw :size="17"/></button>
+        <button class="icon-button" :title="`刷新 ${source.name}`" :disabled="busy || !isSaved(source)" @click="refreshSource(source.id)"><RefreshCw :size="17"/></button>
         <button v-if="!builtins.includes(source.id)" class="icon-button danger" title="删除来源" :disabled="busy" @click="remove(source.id)"><Trash2 :size="17"/></button>
       </span>
     </article>

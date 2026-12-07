@@ -31,7 +31,7 @@ type Server struct {
 }
 
 func New(a *app.App, assets fs.FS) *Server {
-	s := &Server{App: a, Assets: assets, autostart: autostart.New(), history: retention.New(a.Store, a.Jobs, a.Subscriptions, a.Updater)}
+	s := &Server{App: a, Assets: assets, autostart: autostart.New(), history: a.Retention}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, map[string]any{"ok": true}) })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, map[string]any{"ready": true}) })
@@ -212,6 +212,14 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "maintenance", "software update or configuration restore is running; wait for the service to reconnect")
 		return
 	}
+	if r.Method != "GET" && r.Method != "HEAD" && r.URL.Path != "/api/control/shutdown" && r.URL.Path != "/api/service/restart" && r.URL.Path != "/api/update/install" && !(strings.HasPrefix(r.URL.Path, "/api/backups/") && strings.HasSuffix(r.URL.Path, "/restore")) && !strings.HasPrefix(r.URL.Path, "/api/storage/") {
+		release, err := s.App.Coordinator.Work()
+		if err != nil {
+			fail(w, 409, "maintenance", err.Error())
+			return
+		}
+		defer release()
+	}
 	if s.updateAPI(w, r) {
 		return
 	}
@@ -231,6 +239,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.storageAPI(w, r) {
+		return
+	}
+	if s.healthAPI(w, r) {
 		return
 	}
 	switch {
@@ -261,7 +272,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/api/status" && r.Method == "GET":
 		c := s.App.Config()
 		ipv4, ipv6 := probe.NetworkFamilies()
-		respond(w, 200, map[string]any{"version": s.App.Version, "instanceId": s.App.InstanceID, "startedAt": s.App.StartedAt, "port": s.App.ListeningServer.Port, "configuredPort": c.Server.Port, "restartRequired": c.Server.Port != s.App.ListeningServer.Port || c.Server.Bind != s.App.ListeningServer.Bind, "activeProfile": c.Optimization.ActiveProfile, "setupRequired": s.App.Auth.NeedsSetup(), "dataDir": s.App.Store.Dir, "activeJob": s.App.Jobs.Active(), "ipv4RouteAvailable": ipv4, "ipv6RouteAvailable": ipv6})
+		respond(w, 200, map[string]any{"version": s.App.Version, "instanceId": s.App.InstanceID, "startedAt": s.App.StartedAt, "configRevision": c.Revision, "bind": s.App.ListeningServer.Bind, "port": s.App.ListeningServer.Port, "configuredPort": c.Server.Port, "restartRequired": c.Server.Port != s.App.ListeningServer.Port || c.Server.Bind != s.App.ListeningServer.Bind, "activeProfile": c.Optimization.ActiveProfile, "setupRequired": s.App.Auth.NeedsSetup(), "dataDir": s.App.Store.Dir, "activeJob": s.App.Jobs.Active(), "ipv4RouteAvailable": ipv4, "ipv6RouteAvailable": ipv6})
 	case r.URL.Path == "/api/config" && r.Method == "GET":
 		respond(w, 200, s.App.PublicConfig())
 	case r.URL.Path == "/api/config" && r.Method == "PATCH":

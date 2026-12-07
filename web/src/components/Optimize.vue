@@ -1,16 +1,21 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ChevronDown, Globe, Play, Save, SlidersHorizontal, Square } from '@lucide/vue'
 import { api } from '../api'
 import { notify, reportError } from '../feedback'
 import { jobState } from '../jobState'
 import PublicationResult from './PublicationResult.vue'
+import DownloadSettings from './DownloadSettings.vue'
 
 const props=defineProps<{config:any,jobs:any[]}>()
 const emit=defineEmits<{updated:[config:any]}>()
 const busy=ref(false)
 const profile=ref(props.config.optimization.activeProfile)
 const current=computed(()=>props.config.profiles[profile.value])
+const regions=ref<string[]>([])
+watch(()=>props.config.optimization,value=>{const defaults:Record<string,any>={enabled:false,url:'',maxCandidates:20,workers:1,timeoutMs:3000,maxMiB:16,totalMiB:256,totalTimeoutSeconds:60,minMiBps:0};value.download??={};for(const [key,fallback] of Object.entries(defaults))if(value.download[key]==null||(typeof fallback==='number'&&value.download[key]===0))value.download[key]=fallback},{immediate:true})
+watch(current, value=>{value.includeRegions??=[];value.excludeRegions??=[];value.maxLatencyMs??=0},{immediate:true})
+async function loadRegions(event:Event){if((event.target as HTMLDetailsElement).open&&!regions.value.length){try{regions.value=(await api('regions')).items}catch(e){reportError(e)}}}
 const running=computed(()=>props.jobs.find(j=>j.state==='running'))
 const httpsPorts=[443,2053,2083,2087,2096,8443],httpPorts=[80,8080,8880,2052,2082,2086,2095]
 const custom=ref(''),customScheme=ref('https')
@@ -45,9 +50,19 @@ function addPort(){const port=Number(custom.value);if(!Number.isInteger(port)||p
       <details class="config-fold">
         <summary><SlidersHorizontal :size="18"/><strong>延迟测试</strong><small><span>并发 {{config.optimization.workers}}</span> · <span>保留 {{config.optimization.topN}}</span> · <span>{{config.optimization.perRegionLimit===0?'地区不限':'每地区 '+config.optimization.perRegionLimit}}</span></small><ChevronDown class="chevron" :size="16"/></summary>
         <div class="fold-body"><div class="form-grid"><label>并发数<input v-model.number="config.optimization.workers" type="number" min="1" max="512" required/></label><label>每端点样本数<input v-model.number="config.optimization.samples" type="number" min="1" max="10" required/></label><label>保留 IP 数<input v-model.number="config.optimization.topN" type="number" min="1" max="1000" required/></label><label>每地区保留数（0 不限）<input v-model.number="config.optimization.perRegionLimit" type="number" min="0" max="1000" step="1" required/></label><label>排序指标<select v-model="config.optimization.sortMetric"><option value="tcpMeanMs">平均 TCP 延迟</option><option value="ttfbMeanMs">平均首字节耗时</option><option value="totalMeanMs">平均请求总耗时</option></select></label></div>
-        <details class="advanced"><summary>高级参数</summary><div class="form-grid"><label>连接超时 (ms)<input v-model.number="config.optimization.connectTimeoutMs" type="number" min="100" max="60000" required/></label><label>单次探测超时 (ms)<input v-model.number="config.optimization.probeTimeoutMs" type="number" min="100" max="120000" required/></label><label>允许失败率 (%)<input v-model.number="config.optimization.maxLossPercent" type="number" min="0" max="99" required/></label><label>每地址族候选上限<input v-model.number="config.optimization.candidateLimitPerFamily" type="number" min="1" max="65536" required/></label></div></details>
+        <details class="advanced"><summary>高级参数</summary><div class="form-grid"><label>连接超时 (ms)<input v-model.number="config.optimization.connectTimeoutMs" type="number" min="100" max="60000" required/></label><label>单次探测超时 (ms)<input v-model.number="config.optimization.probeTimeoutMs" type="number" min="100" max="120000" required/></label><label>允许失败率 (%)<input v-model.number="config.optimization.maxLossPercent" type="number" min="0" max="99" required/></label><label>每地址族候选上限<input v-model.number="config.optimization.candidateLimitPerFamily" type="number" min="1" max="65536" required/></label><label>来源缓存最大年龄（小时，0 不限）<input v-model.number="config.optimization.sourceCacheMaxAgeHours" type="number" min="0" max="87600" step="1" required/></label></div></details>
         </div>
       </details>
+      <details class="config-fold" @toggle="loadRegions">
+        <summary><Globe :size="18"/><strong>地区与延迟筛选</strong><small>{{current.includeRegions.length?current.includeRegions.length+' 个指定地区':'全部地区'}}</small><ChevronDown class="chevron" :size="16"/></summary>
+        <div class="fold-body form-grid">
+          <label>包含地区<select v-model="current.includeRegions" multiple size="6"><option v-for="name in [...new Set([...regions,...current.includeRegions])]" :key="name" :value="name">{{name}}</option></select></label>
+          <label>排除地区<select v-model="current.excludeRegions" multiple size="6"><option v-for="name in [...new Set([...regions,...current.excludeRegions])]" :key="name" :value="name">{{name}}</option></select></label>
+          <label>所选指标延迟上限（ms，0 不限）<input v-model.number="current.maxLatencyMs" type="number" min="0" max="120000" step="any" required/></label>
+          <button type="button" @click="current.includeRegions=[];current.excludeRegions=[];current.maxLatencyMs=0">清除质量筛选</button>
+        </div>
+      </details>
+      <DownloadSettings :value="config.optimization.download"/>
       <label class="check"><input v-model="publish" type="checkbox"/>优选完成后发布订阅</label><label class="check"><input v-model="config.optimization.verifyWsBeforePublish" type="checkbox"/>发布前校验 HOST WebSocket</label>
       <div class="form-actions row"><button type="button" @click="execute(false)"><Save :size="17"/>保存配置</button><button class="primary" type="submit"><Play :size="17"/>开始优选</button></div>
     </fieldset>

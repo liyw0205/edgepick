@@ -65,8 +65,12 @@ func TestTaskSnapshotsConflictsAndFailurePreservation(t *testing.T) {
 		t.Fatal("job timed out")
 		return Job{}
 	}
-	if finished := wait(j.ID); finished.State != "succeeded" || finished.ResultCount != 2 {
+	finished := wait(j.ID)
+	if finished.State != "succeeded" || finished.ResultCount != 2 {
 		t.Fatalf("task failed: %+v", finished)
+	}
+	if len(finished.SourceReports) != 1 || finished.SourceReports[0].Status != "local_content" || finished.SourceReports[0].CandidateCount != 3 {
+		t.Fatalf("job source report missing: %+v", finished.SourceReports)
 	}
 	snapshot, err := m.Results("relay", "")
 	if err != nil || snapshot.RunID != j.ID || len(snapshot.Results) != 2 {
@@ -74,6 +78,9 @@ func TestTaskSnapshotsConflictsAndFailurePreservation(t *testing.T) {
 	}
 	if snapshot.SortMetric != c.Optimization.SortMetric || snapshot.Parameters == nil || snapshot.Parameters.Optimization != c.Optimization || snapshot.Parameters.Profile.Family != p.Family {
 		t.Fatalf("snapshot parameters missing: %+v", snapshot.Parameters)
+	}
+	if len(snapshot.SourceReports) != 1 || snapshot.SourceReports[0].SourceID != "local" {
+		t.Fatalf("snapshot source reports missing: %+v", snapshot.SourceReports)
 	}
 	m.Probe = func(context.Context, model.Candidate, config.Optimization) (model.Result, error) {
 		return model.Result{}, errors.New("failed")

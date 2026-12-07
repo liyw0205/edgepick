@@ -5,6 +5,9 @@ for (const width of [320, 390, 1440]) {
     await page.setViewportSize({width,height:850})
     const now='2026-12-07T00:00:00Z'
     const job:any={id:'task',profileId:'official',state:'running',stage:'subscriptions',startedAt:now,progress:{done:2,total:2,passed:2,failed:0},warnings:[],resultsSaved:true,resultCount:2,publishSubscriptions:true,publication:{state:'running',items:[]}}
+    job.progress.diagnostics={attempts:6,failures:{tls:1},examples:[{endpoint:'https://[2001:db8:1234:5678:abcd:ef12:3456:789a]:8443',category:'tls'}],sources:{fixture:{passed:2,failed:0,cancelled:0,attempts:6,failures:{tls:1}}}}
+    job.counts={sourcesSelected:1,sourcesSucceeded:1,sourcesFailed:0,sourcesCached:1,parsedCandidates:2,candidates:2,probePassed:2,probeFailed:0,probeCancelled:0,filtered:0,retained:2}
+    job.sourceReports=[{sourceId:'fixture',sourceName:'来源验证',family:'ipv6',status:'cache_fallback',checkedAt:now,fetchedAt:now,validatedAt:now,cacheUsed:true,cacheAgeSeconds:60,candidateCount:2,invalidEntryCount:0,failureCategory:'network',message:'source request failed; using previously validated cache'}]
     const schedule:any={id:'daily',name:'Daily',profileId:'official',enabled:false,kind:'interval',intervalMinutes:60,timezone:'UTC',revision:1,nextAt:now,lastAt:now,lastJob:job.id,lastTrigger:'started',lastExecution:job}
     let reads=0
     await page.addInitScript(()=>{window.EventSource=class extends EventTarget{constructor(){super();(window as any).fixtureEvents=this}close(){}} as any})
@@ -47,6 +50,11 @@ for (const width of [320, 390, 1440]) {
     await expect(detail).toContainText('IP 已保存')
     await expect(detail).toContainText('订阅发布：部分完成')
     await expect(detail.getByText('No nodes passed filters',{exact:true})).toBeVisible()
+    await detail.locator('summary').filter({hasText:'来源检查记录'}).click()
+    await expect(detail).toContainText('来源验证')
+    await detail.locator('summary').filter({hasText:'探测统计'}).click()
+    await expect(detail).toContainText('TLS 或证书错误：1 次')
+    await expect(detail).toContainText('请求样本：6 次')
     expect(await detail.evaluate(el=>el.scrollWidth>el.clientWidth)).toBe(false)
     await page.screenshot({path:testInfo.outputPath(`task-outcomes-${width}.png`),fullPage:true})
     await detail.getByTitle('关闭',{exact:true}).click()

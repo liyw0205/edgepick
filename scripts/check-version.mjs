@@ -15,6 +15,9 @@ export async function checkVersion(root) {
   const readme = await read('docs/README.md')
   const refs = [readme.match(/^当前为 \*\*(v[^\s]+) /m)?.[1], ...[...readme.matchAll(/(?:--version|-Version)\s+(v\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)/g)].map(match => match[1])]
   if (refs.length < 4 || refs.some(ref => ref !== version)) throw new Error(`Current documentation versions must all equal ${version}: ${refs.join(', ')}`)
+  const rootReadme = await read('README.md')
+  const rootVersion = rootReadme.match(/^当前版本：\*\*(v[^\s]+) /m)?.[1]
+  if (rootVersion !== version) throw new Error(`README.md current version must equal ${version}: ${rootVersion || 'missing'}`)
   const notes = await read(`changes/${version}.md`)
   if (!notes.trim() || !notes.split('\n')[0].includes(version)) throw new Error(`Release notes heading must include ${version}`)
   return version

@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ArrowUpRight, Copy, Download, KeyRound, Laptop, Link, List, Plus, Pencil, QrCode, Save, Smartphone, Trash2 } from '@lucide/vue'
-import { api } from '../api'
+import { api, APIError } from '../api'
 import { copyText } from '../clipboard'
 import { notify, reportError } from '../feedback'
 import EditorDialog from './EditorDialog.vue'
 import LinkDialog from './LinkDialog.vue'
 import { metricName, metrics } from '../metrics'
+import ProbeDiagnostics from './ProbeDiagnostics.vue'
 
 const defaultTemplate = '{name}#{region}#{source}#{ip}#{latency}'
 type NodeInfo={name:string;address:string;port:number;source:string;region:string;latencyMs:number|null;sortMetric?:string;sortValueMs:number|null;tls:boolean;host:string;path:string;serverName:string}
 const publication=ref<any>(null)
+const generationReport=ref<any>(null)
 const items=ref<any[]>([]), clients=ref<any[]>([]), selected=ref('official'), busy=ref(false)
 const links=ref<Record<string,string>>({}), dialog=ref(''), linksOpen=ref(false)
 const draft=ref<any>(null), creating=ref(false), nodeData=ref<{items:NodeInfo[];revision:string}|null>(null), nodeIndex=ref(0), search=ref('')
@@ -28,8 +30,8 @@ async function act(fn:()=>Promise<void>){if(busy.value)return;busy.value=true;tr
 function openEditor(isNew:boolean){
   creating.value=isNew
   draft.value=isNew
-    ? {id:'sub-'+crypto.getRandomValues(new Uint32Array(1))[0].toString(16),name:'',profileIds:['official','relay'],family:'dual',scheme:'all',nodeLimit:50,nameTemplate:defaultTemplate,sortMetric:'inherit'}
-    : {...JSON.parse(JSON.stringify(current.value)),nameTemplate:current.value.nameTemplate||defaultTemplate}
+    ? {id:'sub-'+crypto.getRandomValues(new Uint32Array(1))[0].toString(16),name:'',profileIds:['official','relay'],family:'dual',scheme:'all',nodeLimit:50,minimumNodes:0,maxResultAgeHours:0,nameTemplate:defaultTemplate,sortMetric:'inherit'}
+    : {minimumNodes:0,maxResultAgeHours:0,...JSON.parse(JSON.stringify(current.value)),nameTemplate:current.value.nameTemplate||defaultTemplate}
 }
 function insertField(event:Event){const select=event.target as HTMLSelectElement;if(select.value)draft.value.nameTemplate+='{'+select.value+'}';select.value=''}
 async function save(){await act(async()=>{
@@ -39,10 +41,15 @@ async function save(){await act(async()=>{
   if(isNew){selected.value=id;links.value={}}
   await load();notify(isNew?'订阅已创建':'订阅配置已保存')
 })}
-async function generate(){await act(async()=>{await api(`subscriptions/${selected.value}/generate`,'POST');await load();notify('已发布新版本订阅')})}
+async function generateCurrent(){
+  generationReport.value=null
+  try { const result=await api(`subscriptions/${selected.value}/generate`,'POST'); generationReport.value=result.generationReport; return result }
+  catch(error) { if(error instanceof APIError)generationReport.value=error.details.report; throw error }
+}
+async function generate(){await act(async()=>{await generateCurrent();await load();notify('已发布新版本订阅')})}
 async function reveal(){await act(async()=>{
   let generated=false
-  if(!current.value.currentRevision){await api(`subscriptions/${selected.value}/generate`,'POST');generated=true;await load()}
+  if(!current.value.currentRevision){await generateCurrent();generated=true;await load()}
   links.value=(await api(`subscriptions/${selected.value}/links`,'POST',{baseUrl:location.origin})).links
   linksOpen.value=true
   if(generated)notify(`已生成 ${current.value.nodeCount} 个节点并获取链接`)
@@ -53,6 +60,7 @@ async function remove(){if(['official','relay'].includes(selected.value)||!confi
 async function copy(value:string){if(await copyText(value))notify('订阅链接已复制');else{dialog.value=value;await nextTick();reportError('浏览器未允许复制，链接已选中')}}
 function importClient(client:any){const link=links.value[client.format];if(!link)return;location.href=client.scheme.replace('{url}',encodeURIComponent(link)).replace('{name}',encodeURIComponent(current.value.name));notify('已请求打开客户端')}
 onMounted(()=>act(load))
+watch(selected,()=>{generationReport.value=null})
 watch(()=>[selected.value,current.value?.currentRevision],async(_,__,onCleanup)=>{
   const controller=new AbortController();onCleanup(()=>controller.abort())
   const id=selected.value,revision=current.value?.currentRevision
@@ -66,23 +74,26 @@ watch(()=>[selected.value,current.value?.currentRevision],async(_,__,onCleanup)=
   <template v-if="current">
     <section class="section">
       <div class="section-title"><h2>节点来源</h2><button :disabled="busy" @click="openEditor(false)"><Pencil :size="17"/>编辑配置</button></div>
-      <p class="config-summary">{{current.profileIds.map((id:string)=>id==='official'?'官方结果':'中转结果').join(' + ')}} · {{current.family==='dual'?'双栈':current.family.toUpperCase()}} · {{current.scheme==='all'?'HTTP + HTTPS':current.scheme.toUpperCase()}} · 最多 {{current.nodeLimit}} 个节点</p>
+      <p class="config-summary">{{current.profileIds.map((id:string)=>id==='official'?'官方结果':'中转结果').join(' + ')}} · {{current.family==='dual'?'双栈':current.family.toUpperCase()}} · {{current.scheme==='all'?'HTTP + HTTPS':current.scheme.toUpperCase()}} · 最多 {{current.nodeLimit}} 个节点 · 最少 {{current.minimumNodes||'不限'}} · 结果年龄 {{current.maxResultAgeHours?current.maxResultAgeHours+' 小时':'不限'}}</p>
       <dl class="details"><div><dt>节点名格式</dt><dd class="mono">{{current.nameTemplate||defaultTemplate}}</dd></div><div><dt>排序规则</dt><dd>{{metricName(current.sortMetric||'inherit')}}</dd></div></dl>
     </section>
     <section class="section">
       <div class="section-title"><h2>已发布版本</h2><div class="row tools"><button :disabled="busy" @click="showNodes"><List :size="17"/>订阅节点</button><button class="primary" :disabled="busy" @click="generate"><Download :size="17"/>{{busy?'处理中':'从已保存 IP 生成'}}</button></div></div>
       <dl class="details"><div><dt>节点数</dt><dd>{{current.nodeCount}}</dd></div><div><dt>生成时间</dt><dd>{{current.generatedAt?new Date(current.generatedAt).toLocaleString():'尚未生成'}}</dd></div><div><dt>Revision</dt><dd class="mono">{{current.currentRevision||'—'}}</dd></div></dl>
-      <template v-if="publication?.id"><p class="muted">发布排序：{{metricName(publication.sortMetric)}} · 订阅配置版本：{{publication.subscriptionRevision||'未知'}}</p><ul v-if="publication.sources?.length"><li v-for="source in publication.sources" :key="source.profileId">{{source.profileId==='official'?'官方':'中转'}} · {{source.runId}} · {{metricName(source.sortMetric)}}</li></ul></template>
+      <template v-if="publication?.id"><p class="muted">发布排序：{{metricName(publication.sortMetric)}} · 订阅配置版本：{{publication.subscriptionRevision||'未知'}} · 最低节点 {{publication.minimumNodes||'不限'}} · 结果年龄 {{publication.maxResultAgeHours?publication.maxResultAgeHours+' 小时':'不限'}}</p><ul v-if="publication.sources?.length"><li v-for="source in publication.sources" :key="source.profileId">{{source.profileId==='official'?'官方':'中转'}} · {{source.runId}} · {{metricName(source.sortMetric)}}</li></ul></template>
+      <details v-if="publication?.diagnostics" class="diagnostics" aria-label="已发布版本检查"><summary>已发布版本检查</summary><p>候选 {{publication.diagnostics.candidates}} · 筛除 {{publication.diagnostics.filtered}} · WS 通过 {{publication.diagnostics.wsPassed}} / {{publication.diagnostics.wsAttempted}} · 节点 {{publication.diagnostics.nodes}}</p><ProbeDiagnostics :diagnostics="publication.diagnostics.diagnostics"/></details>
     </section>
     <section class="section">
       <div class="section-title"><h2>订阅地址</h2><div class="row"><button class="quiet danger" :disabled="busy" @click="rotate"><KeyRound :size="17"/>轮换密钥</button><button v-if="!['official','relay'].includes(selected)" class="icon-button danger" title="删除订阅" :disabled="busy" @click="remove"><Trash2 :size="17"/></button></div></div>
       <button :disabled="busy" @click="reveal"><Link :size="17"/>{{busy?'处理中':current.currentRevision?'获取链接':'生成并获取链接'}}</button>
     </section>
   </template>
+  <section v-if="generationReport" class="section" aria-label="本次发布检查"><h2>本次发布检查</h2><p>候选 {{generationReport.candidates}} · 筛除 {{generationReport.filtered}} · WS 通过 {{generationReport.wsPassed}} / {{generationReport.wsAttempted}} · 节点 {{generationReport.nodes}}</p><ProbeDiagnostics :diagnostics="generationReport.diagnostics"/></section>
   <EditorDialog v-if="draft" :title="creating?'新建订阅':'编辑订阅配置'" :busy="busy" @close="draft=null">
     <form @submit.prevent="save"><fieldset :disabled="busy">
       <div class="form-grid">
         <label>订阅名称<input v-model="draft.name" required maxlength="128"/></label><label>保留节点数<input v-model.number="draft.nodeLimit" type="number" min="1" max="1000" required/></label>
+        <label>最低有效节点数（0 不限）<input v-model.number="draft.minimumNodes" type="number" min="0" :max="draft.nodeLimit" required/></label><label>结果最大年龄（小时，0 不限）<input v-model.number="draft.maxResultAgeHours" type="number" min="0" max="87600" required/></label>
         <label>地址族<select v-model="draft.family"><option value="dual">IPv4 + IPv6</option><option>ipv4</option><option>ipv6</option></select></label><label>连接协议<select v-model="draft.scheme"><option value="all">HTTP + HTTPS</option><option>https</option><option>http</option></select></label>
         <label>排序规则<select v-model="draft.sortMetric"><option value="inherit">继承快照指标</option><option v-for="(label,key) in metrics" :key="key" :value="key">{{label}}{{key==='tcpMeanMs'?'（可兼容旧快照）':''}}</option></select></label>
         <label class="wide">节点名格式<input v-model="draft.nameTemplate" :placeholder="defaultTemplate" maxlength="512" spellcheck="false"/></label>

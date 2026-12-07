@@ -11,7 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/liyw0205/edgepick/internal/config"
 	"github.com/liyw0205/edgepick/internal/jobs"
+	"github.com/liyw0205/edgepick/internal/maintenance"
 	"github.com/liyw0205/edgepick/internal/model"
 	"github.com/liyw0205/edgepick/internal/store"
 	"github.com/liyw0205/edgepick/internal/subscription"
@@ -47,13 +49,21 @@ type Manager struct {
 	jobs          *jobs.Manager
 	subscriptions *subscription.Manager
 	updater       *updater.Manager
+	Maintenance   *maintenance.Coordinator
+	Blocked       func() bool
+	CurrentConfig func() config.Config
 }
 
 func New(s *store.Store, j *jobs.Manager, subs *subscription.Manager, u *updater.Manager) *Manager {
-	return &Manager{store: s, jobs: j, subscriptions: subs, updater: u}
+	return &Manager{store: s, jobs: j, subscriptions: subs, updater: u, Maintenance: j.Maintenance}
 }
 
 func (m *Manager) List() ([]Item, error) {
+	release, err := m.Maintenance.Work()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	targets, err := m.targets()
 	if err != nil {
 		return nil, err
@@ -72,6 +82,14 @@ func (m *Manager) List() ([]Item, error) {
 }
 
 func (m *Manager) Delete(id string) error {
+	if m.Blocked != nil && m.Blocked() {
+		return maintenance.ErrBusy
+	}
+	release, err := m.Maintenance.Start("cleanup")
+	if err != nil {
+		return err
+	}
+	defer release()
 	if len(id) > 256 {
 		return ErrChanged
 	}
@@ -95,10 +113,28 @@ func (m *Manager) targets() ([]target, error) {
 	var out []target
 	protectedRuns := map[string]bool{}
 	protectedProfiles := map[string]bool{}
+	for _, sub := range m.subscriptions.List() {
+		if sub.CurrentRevision == "" {
+			continue
+		}
+		publication, err := m.subscriptions.PublicationInfo(sub.ID)
+		if err != nil {
+			for _, profile := range sub.ProfileIDs {
+				protectedProfiles[profile] = true
+			}
+			continue
+		}
+		for _, source := range publication.Sources {
+			protectedRuns[source.ProfileID+":"+source.RunID] = true
+		}
+	}
 	active := m.jobs.Active()
 	if active != "" {
 		if job, ok := m.jobs.Get(active); ok {
 			protectedRuns[job.ProfileID+":"+active] = true
+			if job.OriginRunID != "" {
+				protectedRuns[job.ProfileID+":"+job.OriginRunID] = true
+			}
 		}
 	}
 	for _, profile := range []string{"official", "relay"} {
@@ -118,6 +154,16 @@ func (m *Manager) targets() ([]target, error) {
 		}
 		if err != nil {
 			return nil, err
+		}
+		// Retained child snapshots preserve the historical input of a retest.
+		for _, entry := range entries {
+			if !entry.IsDir() || !runIDPattern.MatchString(entry.Name()) {
+				continue
+			}
+			var snapshot model.Snapshot
+			if m.store.ReadJSON(filepath.Join(base, entry.Name(), "snapshot.json"), &snapshot) == nil && snapshot.ProfileID == profile && runIDPattern.MatchString(snapshot.OriginRunID) {
+				protectedRuns[profile+":"+snapshot.OriginRunID] = true
+			}
 		}
 		for _, entry := range entries {
 			if !entry.IsDir() || !runIDPattern.MatchString(entry.Name()) || protectedRuns[profile+":"+entry.Name()] {

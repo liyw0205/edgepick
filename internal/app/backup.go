@@ -14,9 +14,16 @@ import (
 
 var ErrBackupBusy = errors.New("请等待优选、订阅生成、更新或配置恢复完成后操作")
 
-func (a *App) Maintenance() bool { return a.restoring.Load() || a.Updater.Busy() }
+func (a *App) Maintenance() bool {
+	return a.Restart.State().Busy() || a.Coordinator.Busy() || a.restoring.Load() || a.Updater.Busy()
+}
 
 func (a *App) CreateBackup() (backup.Item, error) {
+	release, err := a.Coordinator.Work()
+	if err != nil {
+		return backup.Item{}, err
+	}
+	defer release()
 	if a.Maintenance() {
 		return backup.Item{}, ErrBackupBusy
 	}
@@ -34,6 +41,11 @@ func (a *App) RestoreBackup(id string, revision int64) (bool, error) {
 	if a.Maintenance() {
 		return false, ErrBackupBusy
 	}
+	release, err := a.Coordinator.Start("restore")
+	if err != nil {
+		return false, err
+	}
+	defer release()
 	_, d, err := a.Backups.Read(id)
 	if err != nil {
 		return false, err

@@ -4,6 +4,20 @@
   "update": {
     "channel": "auto"
   },
+  "retention": {
+    "enabled": false,
+    "keepRuns": 10,
+    "keepPublications": 10,
+    "minAgeDays": 30,
+    "updateAgeDays": 7,
+    "sourceAgeDays": 30
+  },
+  "health": {
+    "enabled": false,
+    "intervalMinutes": 30,
+    "maxEndpoints": 10,
+    "timeoutSeconds": 30
+  },
   "server": {
     "bind": "0.0.0.0",
     "port": 19199
@@ -24,7 +38,19 @@
     "maxLossPercent": 0,
     "sortMetric": "tcpMeanMs",
     "verifyWsBeforePublish": true,
-    "candidateLimitPerFamily": 8192
+    "candidateLimitPerFamily": 8192,
+    "sourceCacheMaxAgeHours": 0,
+    "download": {
+      "enabled": false,
+      "url": "",
+      "maxCandidates": 20,
+      "workers": 1,
+      "timeoutMs": 3000,
+      "maxMiB": 16,
+      "totalMiB": 256,
+      "totalTimeoutSeconds": 60,
+      "minMiBps": 0
+    }
   },
   "profiles": {
     "official": {

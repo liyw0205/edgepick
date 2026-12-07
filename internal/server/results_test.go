@@ -68,6 +68,8 @@ func TestResultsExportsUseListFilters(t *testing.T) {
 		{"scheme=http", 2}, {"scheme=https", 4}, {"port=8443", 2},
 		{"family=ipv6&scheme=https&port=8443", 1}, {"family=ipv4&scheme=http&port=80", 1},
 		{"family=ipv6&port=80", 0}, {"port=12345", 0},
+		{"region=HKG&maxLatencyMs=3", 3}, {"region=NRT", 0},
+		{"family=ipv6&maxLatencyMs=4&metric=tcpMeanMs", 1},
 	} {
 		for _, base := range []string{"", "profile=official&run=history&", "profile=relay&run=history&"} {
 			t.Run(base+tc.query, func(t *testing.T) {

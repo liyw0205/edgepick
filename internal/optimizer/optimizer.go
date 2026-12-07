@@ -2,6 +2,7 @@ package optimizer
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"sync"
 
@@ -12,11 +13,16 @@ import (
 )
 
 type Progress struct {
-	Done   int `json:"done"`
-	Total  int `json:"total"`
-	Passed int `json:"passed"`
-	Failed int `json:"failed"`
+	Done        int                     `json:"done"`
+	Total       int                     `json:"total"`
+	Passed      int                     `json:"passed"`
+	Failed      int                     `json:"failed"`
+	Cancelled   int                     `json:"cancelled"`
+	Diagnostics *model.ProbeDiagnostics `json:"diagnostics,omitempty"`
 }
+
+func (p Progress) Clone() Progress { p.Diagnostics = p.Diagnostics.Clone(); return p }
+
 type ProbeFunc func(context.Context, model.Candidate, config.Optimization) (model.Result, error)
 
 func Run(ctx context.Context, candidates []model.Candidate, options config.Optimization, fn ProbeFunc, progress func(Progress)) ([]model.Result, error) {
@@ -27,7 +33,7 @@ func Run(ctx context.Context, candidates []model.Candidate, options config.Optim
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	results := []model.Result{}
-	stats := Progress{Total: len(candidates)}
+	stats := Progress{Total: len(candidates), Diagnostics: &model.ProbeDiagnostics{SampleDiagnostics: model.SampleDiagnostics{Failures: map[string]int{}}, Sources: map[string]model.SourceProbeCounts{}}}
 	workers := options.Workers
 	if workers < 1 {
 		workers = 1
@@ -46,14 +52,18 @@ func Run(ctx context.Context, candidates []model.Candidate, options config.Optim
 				result, err := fn(ctx, c, options)
 				mu.Lock()
 				stats.Done++
+				cancelled := errors.Is(err, context.Canceled)
 				if err == nil {
 					stats.Passed++
 					results = append(results, result)
+				} else if cancelled {
+					stats.Cancelled++
 				} else {
 					stats.Failed++
 				}
+				RecordProbe(stats.Diagnostics, c, result.Diagnostics, err)
 				if progress != nil {
-					progress(stats)
+					progress(stats.Clone())
 				}
 				mu.Unlock()
 			}
@@ -72,7 +82,69 @@ send:
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	return Rank(results, options.SortMetric, 0, 0), nil
+	sort.Slice(results, func(i, j int) bool { return Less(results[i], results[j], options.SortMetric) })
+	return results, nil
+}
+
+// RecordProbe aggregates bounded sample failures for trace and publication WS stages.
+func RecordProbe(out *model.ProbeDiagnostics, c model.Candidate, samples *model.SampleDiagnostics, err error) {
+	if out.Failures == nil {
+		out.Failures = map[string]int{}
+	}
+	if out.Sources == nil {
+		out.Sources = map[string]model.SourceProbeCounts{}
+	}
+	if samples == nil {
+		samples = &model.SampleDiagnostics{Attempts: 1, Failures: map[string]int{}}
+		if err != nil {
+			samples.Failures[probe.Category(err)] = 1
+		}
+	}
+	out.Attempts += samples.Attempts
+	keys := make([]string, 0, len(samples.Failures))
+	for category := range samples.Failures {
+		keys = append(keys, category)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		category := probe.Category(&probe.Failure{Kind: key})
+		count := samples.Failures[key]
+		if count <= 0 {
+			continue
+		}
+		out.Failures[category] += count
+		if len(out.Examples) < 8 {
+			out.Examples = append(out.Examples, model.FailureExample{Endpoint: c.Key(), Category: category})
+		}
+	}
+	seen := map[string]bool{}
+	for _, id := range c.SourceIDs {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		counts, exists := out.Sources[id]
+		if !exists && len(out.Sources) >= 32 {
+			continue
+		}
+		if counts.Failures == nil {
+			counts.Failures = map[string]int{}
+		}
+		counts.Attempts += samples.Attempts
+		if err == nil {
+			counts.Passed++
+		} else if errors.Is(err, context.Canceled) {
+			counts.Cancelled++
+		} else {
+			counts.Failed++
+		}
+		for key, count := range samples.Failures {
+			if count > 0 {
+				counts.Failures[probe.Category(&probe.Failure{Kind: key})] += count
+			}
+		}
+		out.Sources[id] = counts
+	}
 }
 func Metric(r model.Result, name string) float64 {
 	switch name {

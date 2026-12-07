@@ -157,6 +157,16 @@ func TestHelperEscapesServiceCgroup(t *testing.T) {
 			if scope == "user" && call[1] != "--user" {
 				t.Fatal("helper escaped user scope")
 			}
+			if managed, err := m.LaunchRestartHelper(exe, dir, "abc123"); !managed || err != nil {
+				t.Fatalf("restart helper: %v %v", managed, err)
+			}
+			call = f.calls[len(f.calls)-1]
+			if call[0] != "systemd-run" || !reflect.DeepEqual(call[len(call)-4:], []string{"--", exe, "__restart-helper", "abc123"}) || !strings.Contains(strings.Join(call, " "), "EDGEPICK_RESTART_DIR="+dir) || !strings.Contains(strings.Join(call, " "), "--unit=edgepick-restart-abc123") {
+				t.Fatalf("bad restart helper: %v", call)
+			}
+			if scope == "user" && call[1] != "--user" {
+				t.Fatal("restart helper escaped user scope")
+			}
 		})
 	}
 }

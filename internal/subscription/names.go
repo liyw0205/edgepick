@@ -107,10 +107,13 @@ func (m *Manager) Nodes(id string) ([]NodeInfo, string, error) {
 }
 
 type PublicationInfo struct {
-	ID                   string              `json:"id"`
-	SortMetric           string              `json:"sortMetric"`
-	SubscriptionRevision int64               `json:"subscriptionRevision"`
-	Sources              []SnapshotReference `json:"sources"`
+	ID                   string                        `json:"id"`
+	SortMetric           string                        `json:"sortMetric"`
+	SubscriptionRevision int64                         `json:"subscriptionRevision"`
+	MinimumNodes         int                           `json:"minimumNodes"`
+	MaxResultAgeHours    int                           `json:"maxResultAgeHours"`
+	Sources              []SnapshotReference           `json:"sources"`
+	Diagnostics          *model.PublicationDiagnostics `json:"diagnostics,omitempty"`
 }
 
 func (m *Manager) PublicationInfo(id string) (PublicationInfo, error) {
@@ -125,7 +128,7 @@ func (m *Manager) PublicationInfo(id string) (PublicationInfo, error) {
 		if err := m.store.ReadJSON("subscriptions/"+id+"/"+sub.CurrentRevision+".json", &p); err != nil {
 			return PublicationInfo{}, err
 		}
-		return PublicationInfo{ID: p.ID, SortMetric: p.SortMetric, SubscriptionRevision: p.SubscriptionRevision, Sources: p.Sources}, nil
+		return PublicationInfo{ID: p.ID, SortMetric: p.SortMetric, SubscriptionRevision: p.SubscriptionRevision, MinimumNodes: p.MinimumNodes, MaxResultAgeHours: p.MaxResultAgeHours, Sources: p.Sources, Diagnostics: p.Diagnostics}, nil
 	}
 	return PublicationInfo{}, errors.New("subscription not found")
 }

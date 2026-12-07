@@ -12,6 +12,8 @@ import Subscriptions from './components/Subscriptions.vue'
 import Schedules from './components/Schedules.vue'
 import Update from './components/Update.vue'
 import ServiceSettings from './components/ServiceSettings.vue'
+import ListenerRestart from './components/ListenerRestart.vue'
+import HealthChecks from './components/HealthChecks.vue'
 import Backups from './components/Backups.vue'
 import Storage from './components/Storage.vue'
 import Logs from './components/Logs.vue'
@@ -158,6 +160,8 @@ onMounted(()=>{restorePage();window.addEventListener('popstate',restorePage);ini
           </section>
           <section class="section"><h2>服务监听</h2><div class="form-grid"><label>监听 IP<input v-model="config.server.bind"/></label><label>端口<input v-model.number="config.server.port" type="number" min="1" max="65535" required/></label></div></section>
           <ServiceSettings :data-dir="status.dataDir"/>
+          <ListenerRestart :revision="config.revision" @reconnected="refresh"/>
+          <HealthChecks :config="config"/>
           <div class="form-actions"><button class="primary" type="submit" :disabled="busy"><Save :size="18"/>{{busy?'保存中':'保存配置'}}</button></div>
         </form>
         <form v-if="page==='account'" @submit.prevent="changeToken"><section class="section"><h2>修改管理 Token</h2><div class="form-stack narrow"><label>当前 Token<input v-model="tokenChange.oldToken" type="password" required autocomplete="current-password"/></label><label>新 Token<input v-model="tokenChange.newToken" type="password" required v-bind="newTokenAttrs" placeholder="至少 8 个字符" autocomplete="new-password"/></label><label>确认新 Token<input v-model="tokenChange.newTokenConfirm" type="password" required v-bind="newTokenAttrs" autocomplete="new-password"/></label><button class="primary" :disabled="busy"><ShieldCheck :size="18"/>保存并重新登录</button></div></section></form>

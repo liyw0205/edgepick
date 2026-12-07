@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/liyw0205/edgepick/internal/config"
+	"github.com/liyw0205/edgepick/internal/maintenance"
 	"github.com/liyw0205/edgepick/internal/model"
 	"github.com/liyw0205/edgepick/internal/optimizer"
 	"github.com/liyw0205/edgepick/internal/probe"
@@ -25,29 +26,35 @@ import (
 )
 
 type Subscription struct {
-	ID              string     `json:"id"`
-	Name            string     `json:"name"`
-	NameTemplate    string     `json:"nameTemplate"`
-	ProfileIDs      []string   `json:"profileIds"`
-	Family          string     `json:"family"`
-	Scheme          string     `json:"scheme"`
-	NodeLimit       int        `json:"nodeLimit"`
-	SortMetric      string     `json:"sortMetric,omitempty"`
-	Revision        int64      `json:"revision"`
-	CurrentRevision string     `json:"currentRevision"`
-	NodeCount       int        `json:"nodeCount"`
-	GeneratedAt     *time.Time `json:"generatedAt,omitempty"`
-	Key             string     `json:"key,omitempty"`
+	ID                string                        `json:"id"`
+	Name              string                        `json:"name"`
+	NameTemplate      string                        `json:"nameTemplate"`
+	ProfileIDs        []string                      `json:"profileIds"`
+	Family            string                        `json:"family"`
+	Scheme            string                        `json:"scheme"`
+	NodeLimit         int                           `json:"nodeLimit"`
+	MinimumNodes      int                           `json:"minimumNodes"`
+	MaxResultAgeHours int                           `json:"maxResultAgeHours"`
+	SortMetric        string                        `json:"sortMetric,omitempty"`
+	Revision          int64                         `json:"revision"`
+	CurrentRevision   string                        `json:"currentRevision"`
+	NodeCount         int                           `json:"nodeCount"`
+	GeneratedAt       *time.Time                    `json:"generatedAt,omitempty"`
+	Key               string                        `json:"key,omitempty"`
+	GenerationReport  *model.PublicationDiagnostics `json:"generationReport,omitempty"`
 }
 type Publication struct {
-	ID                   string              `json:"id"`
-	CreatedAt            time.Time           `json:"createdAt"`
-	ConfigRevision       int64               `json:"configRevision"`
-	SubscriptionRevision int64               `json:"subscriptionRevision,omitempty"`
-	SortMetric           string              `json:"sortMetric,omitempty"`
-	Sources              []SnapshotReference `json:"sources,omitempty"`
-	Nodes                []Node              `json:"nodes"`
-	Files                map[string][]byte   `json:"files"`
+	ID                   string                        `json:"id"`
+	CreatedAt            time.Time                     `json:"createdAt"`
+	ConfigRevision       int64                         `json:"configRevision"`
+	SubscriptionRevision int64                         `json:"subscriptionRevision,omitempty"`
+	MinimumNodes         int                           `json:"minimumNodes,omitempty"`
+	MaxResultAgeHours    int                           `json:"maxResultAgeHours,omitempty"`
+	SortMetric           string                        `json:"sortMetric,omitempty"`
+	Sources              []SnapshotReference           `json:"sources,omitempty"`
+	Nodes                []Node                        `json:"nodes"`
+	Files                map[string][]byte             `json:"files"`
+	Diagnostics          *model.PublicationDiagnostics `json:"diagnostics,omitempty"`
 }
 type SnapshotReference struct {
 	ProfileID      string    `json:"profileId"`
@@ -57,14 +64,15 @@ type SnapshotReference struct {
 	ConfigRevision int64     `json:"configRevision"`
 }
 type Manager struct {
-	mu         sync.Mutex
-	generateMu sync.Mutex
-	store      *store.Store
-	items      []Subscription
-	Results    func(string, string) (model.Snapshot, error)
-	Verify     func(context.Context, model.Candidate, config.Optimization, config.Edgetunnel) error
-	Blocked    func() bool
-	active     atomic.Bool
+	mu          sync.Mutex
+	generateMu  sync.Mutex
+	store       *store.Store
+	items       []Subscription
+	Results     func(string, string) (model.Snapshot, error)
+	Verify      func(context.Context, model.Candidate, config.Optimization, config.Edgetunnel) error
+	Blocked     func() bool
+	Maintenance *maintenance.Coordinator
+	active      atomic.Bool
 }
 
 func Open(s *store.Store, results func(string, string) (model.Snapshot, error)) (*Manager, error) {
@@ -127,6 +135,9 @@ func valid(s Subscription) error {
 	if !regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`).MatchString(s.ID) || len(s.Name) < 1 || len(s.Name) > 128 || strings.ContainsAny(s.Name, "\r\n\x00") || s.NodeLimit < 1 || s.NodeLimit > 1000 {
 		return errors.New("invalid subscription ID, name or node limit")
 	}
+	if s.MinimumNodes < 0 || s.MinimumNodes > s.NodeLimit || s.MaxResultAgeHours < 0 || s.MaxResultAgeHours > 87600 {
+		return errors.New("minimum nodes must not exceed node limit; result age must be 0..87600 hours")
+	}
 	if s.Family != "dual" && s.Family != "ipv4" && s.Family != "ipv6" {
 		return errors.New("invalid family")
 	}
@@ -146,6 +157,7 @@ func valid(s Subscription) error {
 	return nil
 }
 func (m *Manager) Save(s Subscription, create bool) (Subscription, error) {
+	s.GenerationReport = nil
 	if s.NameTemplate == "" {
 		s.NameTemplate = DefaultNameTemplate
 	}
@@ -282,7 +294,14 @@ func (m *Manager) Content(s Subscription, format string) ([]byte, string, string
 }
 
 // Publication switches the pointer only after all four formats have been encoded and saved.
-func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (Subscription, error) {
+func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (out Subscription, err error) {
+	release, err := m.Maintenance.Work()
+	if err != nil {
+		return Subscription{}, err
+	}
+	defer release()
+	report := &model.PublicationDiagnostics{}
+	defer func() { out.GenerationReport = report }()
 	if c.Edgetunnel.Host == "" || c.Edgetunnel.UUID == "" {
 		return Subscription{}, errors.New("configure HOST and UUID before generating subscriptions")
 	}
@@ -305,6 +324,7 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (Sub
 	if s.ID == "" {
 		return s, os.ErrNotExist
 	}
+	report.MinimumNodes, report.MaxResultAgeHours = s.MinimumNodes, s.MaxResultAgeHours
 	var results []model.Result
 	var sources []SnapshotReference
 	metric := s.SortMetric
@@ -317,6 +337,12 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (Sub
 		if err != nil {
 			return s, fmt.Errorf("no saved results for %s", profile)
 		}
+		if s.MaxResultAgeHours > 0 {
+			age := time.Since(snapshot.FinishedAt)
+			if snapshot.FinishedAt.IsZero() || age > time.Duration(s.MaxResultAgeHours)*time.Hour {
+				return s, fmt.Errorf("saved results for %s exceed the configured maximum age; previous revision preserved", profile)
+			}
+		}
 		sources = append(sources, SnapshotReference{ProfileID: profile, RunID: snapshot.RunID, FinishedAt: snapshot.FinishedAt, SortMetric: snapshot.SortMetric, ConfigRevision: snapshot.ConfigRevision})
 		if inherit {
 			if !optimizer.ValidMetric(snapshot.SortMetric) {
@@ -328,9 +354,11 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (Sub
 			metric = snapshot.SortMetric
 		}
 		for _, r := range snapshot.Results {
+			report.Candidates++
 			r.Source = profile
 			r.Region = region.Name(r.Colo)
 			if !r.TraceVerified || s.Family == "ipv4" && !r.IP.Is4() || s.Family == "ipv6" && !r.IP.Is6() || s.Scheme != "all" && s.Scheme != r.Scheme {
+				report.Filtered++
 				continue
 			}
 			results = append(results, r)
@@ -341,8 +369,9 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (Sub
 	})
 	if c.Optimization.VerifyWSBeforePublish {
 		type verified struct {
-			r  model.Result
-			ok bool
+			r   model.Result
+			ok  bool
+			err error
 		}
 		out := make([]verified, len(results))
 		work := make(chan int)
@@ -355,9 +384,21 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (Sub
 					r := results[i]
 					err := m.Verify(ctx, r.Candidate, c.Optimization, c.Edgetunnel)
 					r.WSVerified = err == nil
-					out[i] = verified{r, err == nil}
+					out[i] = verified{r, err == nil, err}
 				}
 			}()
+		}
+		report.Diagnostics = &model.ProbeDiagnostics{}
+		collect := func() {
+			for _, v := range out {
+				if v.r.IP.IsValid() {
+					report.WSAttempted++
+					if v.ok {
+						report.WSPassed++
+					}
+					optimizer.RecordProbe(report.Diagnostics, v.r.Candidate, nil, v.err)
+				}
+			}
 		}
 		for i := range results {
 			select {
@@ -365,11 +406,13 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (Sub
 			case <-ctx.Done():
 				close(work)
 				wg.Wait()
+				collect()
 				return s, ctx.Err()
 			}
 		}
 		close(work)
 		wg.Wait()
+		collect()
 		results = nil
 		for _, v := range out {
 			if v.ok {
@@ -406,14 +449,29 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (Sub
 			break
 		}
 	}
+	report.Nodes = len(nodes)
 	if len(nodes) == 0 {
 		return s, errors.New("no nodes passed subscription filters and WS verification; previous revision preserved")
+	}
+	if s.MinimumNodes > 0 && len(nodes) < s.MinimumNodes {
+		return s, fmt.Errorf("only %d nodes passed subscription filters; minimum is %d; previous revision preserved", len(nodes), s.MinimumNodes)
+	}
+	// WS verification can take long enough for a previously fresh snapshot to expire.
+	if s.MaxResultAgeHours > 0 {
+		for _, source := range sources {
+			if time.Since(source.FinishedAt) > time.Duration(s.MaxResultAgeHours)*time.Hour {
+				return s, fmt.Errorf("saved results for %s exceeded the maximum age during verification; previous revision preserved", source.ProfileID)
+			}
+		}
 	}
 	now := time.Now().UTC()
 	p := Publication{ID: now.Format("20060102T150405") + "-" + store.Secret()[:12], CreatedAt: now, ConfigRevision: c.Revision, Nodes: nodes, Files: map[string][]byte{}}
 	p.SubscriptionRevision = s.Revision
+	p.MinimumNodes = s.MinimumNodes
+	p.MaxResultAgeHours = s.MaxResultAgeHours
 	p.SortMetric = metric
 	p.Sources = sources
+	p.Diagnostics = report
 	for _, format := range []string{"vless", "v2ray", "clash", "singbox"} {
 		data, _, err := Encode(nodes, format)
 		if err != nil {

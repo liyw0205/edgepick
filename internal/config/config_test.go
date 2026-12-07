@@ -143,6 +143,25 @@ func TestRegionLimitLoadDefaultsAndExplicitZero(t *testing.T) {
 	}
 }
 
+func TestSourceCacheAgeDefaultsDisabledAndValidatesRange(t *testing.T) {
+	c := Default()
+	if c.Optimization.SourceCacheMaxAgeHours != 0 {
+		t.Fatal("source cache age must default to unlimited for compatibility")
+	}
+	for _, hours := range []int{0, 1, 87600} {
+		c.Optimization.SourceCacheMaxAgeHours = hours
+		if err := c.Validate(); err != nil {
+			t.Fatalf("age %d rejected: %v", hours, err)
+		}
+	}
+	for _, hours := range []int{-1, 87601} {
+		c.Optimization.SourceCacheMaxAgeHours = hours
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "sourceCacheMaxAgeHours") {
+			t.Fatalf("age %d got wrong validation error: %v", hours, err)
+		}
+	}
+}
+
 func TestExampleConfigurationMatchesSchema(t *testing.T) {
 	data, err := os.ReadFile("../../config.example.json")
 	if err != nil {

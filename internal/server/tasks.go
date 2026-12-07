@@ -16,6 +16,8 @@ import (
 	"github.com/liyw0205/edgepick/internal/config"
 	"github.com/liyw0205/edgepick/internal/jobs"
 	"github.com/liyw0205/edgepick/internal/model"
+	"github.com/liyw0205/edgepick/internal/optimizer"
+	"github.com/liyw0205/edgepick/internal/region"
 	"github.com/liyw0205/edgepick/internal/source"
 )
 
@@ -23,6 +25,22 @@ func filterResults(results []model.Result, q url.Values) []model.Result {
 	filtered := []model.Result{}
 	family, scheme, port := q.Get("family"), q.Get("scheme"), q.Get("port")
 	for _, result := range results {
+		if value := q.Get("region"); value != "" {
+			name, ok := region.Resolve(value)
+			if !ok || region.Name(result.Colo) != name {
+				continue
+			}
+		}
+		if value := q.Get("maxLatencyMs"); value != "" {
+			maximum, err := strconv.ParseFloat(value, 64)
+			metric := q.Get("metric")
+			if metric == "" {
+				metric = "tcpMeanMs"
+			}
+			if err != nil || math.IsNaN(maximum) || math.IsInf(maximum, 0) || maximum < 0 || !optimizer.ValidMetric(metric) || (maximum > 0 && optimizer.Metric(result, metric) > maximum) {
+				continue
+			}
+		}
 		if family == "ipv4" && !result.IP.Is4() || family == "ipv6" && !result.IP.Is6() {
 			continue
 		}
@@ -37,6 +55,9 @@ func filterResults(results []model.Result, q url.Values) []model.Result {
 func (s *Server) taskAPI(w http.ResponseWriter, r *http.Request) bool {
 	path := r.URL.Path
 	switch {
+	case path == "/api/regions" && r.Method == "GET":
+		respond(w, 200, map[string]any{"items": region.Names()})
+		return true
 	case path == "/api/overview" && r.Method == "GET":
 		profile := s.App.Config().Optimization.ActiveProfile
 		out := map[string]any{"profileId": profile, "resultCount": 0}
@@ -70,6 +91,10 @@ func (s *Server) taskAPI(w http.ResponseWriter, r *http.Request) bool {
 			ProfileID            string `json:"profileId"`
 			ConfigRevision       int64  `json:"configRevision"`
 			PublishSubscriptions bool   `json:"publishSubscriptions"`
+			Retest               *struct {
+				RunID     string   `json:"runId"`
+				Endpoints []string `json:"endpoints"`
+			} `json:"retest,omitempty"`
 		}
 		if !decodeLimit(w, r, &body, 16<<20+1) {
 			return true
@@ -79,7 +104,13 @@ func (s *Server) taskAPI(w http.ResponseWriter, r *http.Request) bool {
 			fail(w, 409, "conflict", "configuration changed; reload before starting")
 			return true
 		}
-		j, err := s.App.Jobs.Start(c, body.ProfileID, body.PublishSubscriptions)
+		var j jobs.Job
+		var err error
+		if body.Retest != nil {
+			j, err = s.App.Jobs.StartRetest(c, body.ProfileID, body.Retest.RunID, body.Retest.Endpoints, body.PublishSubscriptions)
+		} else {
+			j, err = s.App.Jobs.Start(c, body.ProfileID, body.PublishSubscriptions)
+		}
 		if err != nil {
 			status := 422
 			if errors.Is(err, jobs.ErrBusy) {
@@ -144,7 +175,7 @@ func (s *Server) taskAPI(w http.ResponseWriter, r *http.Request) bool {
 		if end > len(results) {
 			end = len(results)
 		}
-		respond(w, 200, map[string]any{"items": results[offset:end], "total": len(results), "snapshot": map[string]any{"runId": snapshot.RunID, "profileId": snapshot.ProfileID, "configRevision": snapshot.ConfigRevision, "startedAt": snapshot.StartedAt, "finishedAt": snapshot.FinishedAt, "warnings": snapshot.Warnings, "sortMetric": snapshot.SortMetric, "parameters": snapshot.Parameters}, "history": s.App.Jobs.History(profile)})
+		respond(w, 200, map[string]any{"items": results[offset:end], "total": len(results), "snapshot": map[string]any{"runId": snapshot.RunID, "originRunId": snapshot.OriginRunID, "profileId": snapshot.ProfileID, "configRevision": snapshot.ConfigRevision, "startedAt": snapshot.StartedAt, "finishedAt": snapshot.FinishedAt, "warnings": snapshot.Warnings, "sortMetric": snapshot.SortMetric, "parameters": snapshot.Parameters, "sourceReports": snapshot.SourceReports, "counts": snapshot.Counts, "diagnostics": snapshot.Diagnostics, "download": snapshot.Download}, "history": s.App.Jobs.History(profile)})
 		return true
 	case path == "/api/results/export" && r.Method == "GET":
 		profile := r.URL.Query().Get("profile")
@@ -165,9 +196,18 @@ func (s *Server) taskAPI(w http.ResponseWriter, r *http.Request) bool {
 			w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 			w.Header().Set("Content-Disposition", `attachment; filename="results.csv"`)
 			writer := csv.NewWriter(w)
-			_ = writer.Write([]string{"ip", "port", "scheme", "tcpMeanMs", "lossPercent", "colo", "region", "source", "traceVerified", "wsVerified", "ttfbMeanMs", "totalMeanMs", "sortMetric", "runId"})
+			_ = writer.Write([]string{"ip", "port", "scheme", "tcpMeanMs", "lossPercent", "colo", "region", "source", "traceVerified", "wsVerified", "ttfbMeanMs", "totalMeanMs", "sortMetric", "runId", "downloadState", "downloadMiBps", "downloadBytes", "downloadElapsedMs", "originRunId"})
 			for _, result := range snapshot.Results {
-				_ = writer.Write([]string{result.IP.String(), strconv.Itoa(result.Port), result.Scheme, fmt.Sprintf("%.3f", result.TCPMeanMs), fmt.Sprintf("%.2f", result.LossPercent), result.Colo, result.Region, result.Source, strconv.FormatBool(result.TraceVerified), strconv.FormatBool(result.WSVerified), fmt.Sprintf("%.3f", result.TTFBMeanMs), fmt.Sprintf("%.3f", result.TotalMeanMs), snapshot.SortMetric, snapshot.RunID})
+				downState, downSpeed, downBytes, downTime := "not_tested", "", "", ""
+				if d := result.Download; d != nil {
+					downState = d.State
+					downBytes = strconv.FormatInt(d.Bytes, 10)
+					downTime = fmt.Sprintf("%.3f", d.ElapsedMs)
+					if d.State == "passed" {
+						downSpeed = fmt.Sprintf("%.3f", d.MiBps)
+					}
+				}
+				_ = writer.Write([]string{result.IP.String(), strconv.Itoa(result.Port), result.Scheme, fmt.Sprintf("%.3f", result.TCPMeanMs), fmt.Sprintf("%.2f", result.LossPercent), result.Colo, result.Region, result.Source, strconv.FormatBool(result.TraceVerified), strconv.FormatBool(result.WSVerified), fmt.Sprintf("%.3f", result.TTFBMeanMs), fmt.Sprintf("%.3f", result.TotalMeanMs), snapshot.SortMetric, snapshot.RunID, downState, downSpeed, downBytes, downTime, snapshot.OriginRunID})
 			}
 			writer.Flush()
 		case "", "txt":
@@ -180,10 +220,14 @@ func (s *Server) taskAPI(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	case path == "/api/sources" && r.Method == "GET":
 		items := s.App.Config().Sources
+		reports := map[string]*model.SourceReport{}
 		for i := range items {
+			if report, err := s.App.Jobs.Fetcher.Report(items[i]); err == nil {
+				reports[items[i].ID] = report
+			}
 			items[i].Content = ""
 		}
-		respond(w, 200, map[string]any{"items": items})
+		respond(w, 200, map[string]any{"items": items, "reports": reports})
 		return true
 	case strings.HasPrefix(path, "/api/sources/") && strings.HasSuffix(path, "/refresh") && r.Method == "POST":
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "/api/sources/"), "/refresh")
@@ -209,12 +253,15 @@ func (s *Server) taskAPI(w http.ResponseWriter, r *http.Request) bool {
 				profile.Family = "ipv4"
 			}
 		}
-		parsed, warning, err := s.App.Jobs.Fetcher.Load(r.Context(), *found, profile, c.Optimization.CandidateLimitPerFamily, time.Now().UnixNano())
-		if err != nil {
-			fail(w, 422, "source", err.Error())
-		} else {
-			respond(w, 200, map[string]any{"candidateCount": len(parsed.Candidates), "diagnosticCount": len(parsed.Diagnostics), "warning": warning, "generatedAt": parsed.GeneratedAt})
+		maxCacheAge := time.Duration(c.Optimization.SourceCacheMaxAgeHours) * time.Hour
+		parsed, warning, loadErr := s.App.Jobs.Fetcher.LoadWithPolicy(r.Context(), *found, profile, c.Optimization.CandidateLimitPerFamily, time.Now().UnixNano(), maxCacheAge)
+		result := map[string]any{"candidateCount": len(parsed.Candidates), "diagnosticCount": len(parsed.Diagnostics), "warning": warning, "generatedAt": parsed.GeneratedAt, "report": parsed.Report, "ok": loadErr == nil}
+		if loadErr != nil {
+			result["error"] = map[string]string{"code": "source", "message": loadErr.Error()}
+			respond(w, 422, result)
+			return true
 		}
+		respond(w, 200, result)
 		return true
 	case path == "/api/sources/preview" && r.Method == "POST":
 		var body struct {

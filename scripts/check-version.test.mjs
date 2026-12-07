@@ -12,12 +12,13 @@ test('current metadata and examples are checked without rejecting historical not
     const files = {
       'VERSION': 'v1.2.3\n', 'web/package.json': '{"version":"1.2.3"}',
       'web/package-lock.json': '{"version":"1.2.3","packages":{"":{"version":"1.2.3"}}}',
+      'README.md': '当前版本：**v1.2.3 候选版**。\n',
       'docs/README.md': '当前为 **v1.2.3 候选版本**\nsh install --version v1.2.3\n./install -Version v1.2.3\nedgepick update --version v1.2.3\n',
       'changes/v1.2.3.md': '# v1.2.3\nCurrent release\n', 'changes/v0.1.0.md': '# v0.1.0\nOld release\n',
     }
     for (const [path, text] of Object.entries(files)) await writeFile(join(root, path), text)
     assert.equal(await checkVersion(root), 'v1.2.3')
-    for (const path of ['web/package.json', 'web/package-lock.json', 'docs/README.md', 'changes/v1.2.3.md']) {
+    for (const path of ['web/package.json', 'web/package-lock.json', 'README.md', 'docs/README.md', 'changes/v1.2.3.md']) {
       const original = await readFile(join(root, path), 'utf8')
       await writeFile(join(root, path), original.replace('1.2.3', '1.2.2'))
       await assert.rejects(checkVersion(root), undefined, path)

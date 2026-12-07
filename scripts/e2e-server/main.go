@@ -52,6 +52,11 @@ func run() error {
 	}
 	defer os.RemoveAll(dir)
 	endpoint := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/__down" {
+			w.Header().Set("Content-Type", "application/octet-stream")
+			_, _ = w.Write(make([]byte, 32<<10))
+			return
+		}
 		if r.URL.Path == "/cdn-cgi/trace" {
 			fmt.Fprint(w, "ip=203.0.113.1\ncolo=HKG\n")
 			return
@@ -80,6 +85,8 @@ func run() error {
 		return (&net.Dialer{}).DialContext(ctx, "tcp", endpoint.Listener.Addr().String())
 	}}
 	a.Jobs.Probe = p.Probe
+	a.Jobs.Downloader.RootCAs = pool
+	a.Jobs.Downloader.DialContext = p.DialContext
 	a.Subscriptions.Verify = p.VerifyWS
 	releases := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		release := updater.Release{Tag: "v0.2.0", Notes: "Fixture release"}

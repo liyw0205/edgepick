@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/liyw0205/edgepick/internal/maintenance"
 	"github.com/liyw0205/edgepick/internal/store"
 	"golang.org/x/mod/semver"
 )
@@ -66,6 +67,7 @@ type Manager struct {
 	state                       State
 	Source                      Source
 	Begin                       func() error
+	Maintenance                 *maintenance.Coordinator
 	Shutdown                    func()
 	Launch                      func(string, string) error
 	cancel                      context.CancelFunc
@@ -181,6 +183,16 @@ func (m *Manager) Releases(ctx context.Context, settings Settings) ([]Release, e
 }
 
 func (m *Manager) Install(tag string, settings ...Settings) (State, error) {
+	release, err := m.Maintenance.Start("update")
+	if err != nil {
+		return State{}, err
+	}
+	started := false
+	defer func() {
+		if !started {
+			release()
+		}
+	}()
 	m.State()
 	source, err := m.configuredSource(settings)
 	if err != nil {
@@ -231,8 +243,14 @@ func (m *Manager) Install(tag string, settings ...Settings) (State, error) {
 	m.mu.Lock()
 	state := m.state
 	m.mu.Unlock()
+	started = true
 	go func() {
 		defer m.wg.Done()
+		defer func() {
+			if !m.Busy() {
+				release()
+			}
+		}()
 		defer cancel()
 		if err := m.prepare(ctx, tag, state.ID, source); err != nil {
 			m.setPhase("failed", err)

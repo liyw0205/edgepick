@@ -131,7 +131,7 @@ func (s *Server) subscriptionAPI(w http.ResponseWriter, r *http.Request) bool {
 	case "generate":
 		item, err := s.App.Subscriptions.Generate(r.Context(), s.App.Config(), id)
 		if err != nil {
-			fail(w, 422, "subscription", err.Error())
+			respond(w, 422, map[string]any{"error": map[string]string{"code": "subscription", "message": err.Error()}, "report": item.GenerationReport})
 		} else {
 			respond(w, 200, item)
 		}

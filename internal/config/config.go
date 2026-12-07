@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/url"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/liyw0205/edgepick/internal/region"
 	"github.com/liyw0205/edgepick/internal/store"
 	"github.com/liyw0205/edgepick/internal/updater"
 )
@@ -28,17 +30,19 @@ type Edgetunnel struct {
 	ServerName string `json:"serverName"`
 }
 type Optimization struct {
-	ActiveProfile           string  `json:"activeProfile"`
-	Workers                 int     `json:"workers"`
-	Samples                 int     `json:"samples"`
-	ConnectTimeoutMs        int     `json:"connectTimeoutMs"`
-	ProbeTimeoutMs          int     `json:"probeTimeoutMs"`
-	TopN                    int     `json:"topN"`
-	PerRegionLimit          int     `json:"perRegionLimit"`
-	MaxLossPercent          float64 `json:"maxLossPercent"`
-	SortMetric              string  `json:"sortMetric"`
-	VerifyWSBeforePublish   bool    `json:"verifyWsBeforePublish"`
-	CandidateLimitPerFamily int     `json:"candidateLimitPerFamily"`
+	ActiveProfile           string          `json:"activeProfile"`
+	Workers                 int             `json:"workers"`
+	Samples                 int             `json:"samples"`
+	ConnectTimeoutMs        int             `json:"connectTimeoutMs"`
+	ProbeTimeoutMs          int             `json:"probeTimeoutMs"`
+	TopN                    int             `json:"topN"`
+	PerRegionLimit          int             `json:"perRegionLimit"`
+	MaxLossPercent          float64         `json:"maxLossPercent"`
+	SortMetric              string          `json:"sortMetric"`
+	VerifyWSBeforePublish   bool            `json:"verifyWsBeforePublish"`
+	CandidateLimitPerFamily int             `json:"candidateLimitPerFamily"`
+	SourceCacheMaxAgeHours  int             `json:"sourceCacheMaxAgeHours"`
+	Download                DownloadOptions `json:"download"`
 }
 type Profile struct {
 	Family               string   `json:"family"`
@@ -46,6 +50,9 @@ type Profile struct {
 	HTTPSPorts           []int    `json:"httpsPorts"`
 	SourceIDs            []string `json:"sourceIds"`
 	RespectDeclaredPorts bool     `json:"respectDeclaredPorts"`
+	IncludeRegions       []string `json:"includeRegions,omitempty"`
+	ExcludeRegions       []string `json:"excludeRegions,omitempty"`
+	MaxLatencyMs         float64  `json:"maxLatencyMs,omitempty"`
 }
 type Source struct {
 	ID      string `json:"id"`
@@ -64,6 +71,8 @@ type Config struct {
 	Profiles      map[string]Profile      `json:"profiles"`
 	Sources       []Source                `json:"sources"`
 	Update        updater.ChannelSettings `json:"update"`
+	Retention     RetentionOptions        `json:"retention"`
+	Health        HealthOptions           `json:"health"`
 }
 
 func Default() Config {
@@ -126,6 +135,12 @@ func (c Config) Clone() Config {
 func (s Server) Address() string { return net.JoinHostPort(s.Bind, strconv.Itoa(s.Port)) }
 
 func (c Config) Validate() error {
+	if err := c.Retention.Validate(); err != nil {
+		return err
+	}
+	if err := c.Health.Validate(); err != nil {
+		return err
+	}
 	if err := c.Update.Validate(); err != nil {
 		return err
 	}
@@ -145,11 +160,17 @@ func (c Config) Validate() error {
 		}
 	}
 	o := c.Optimization
+	if err := o.Download.Validate(); err != nil {
+		return err
+	}
 	if o.Workers < 1 || o.Workers > 512 || o.Samples < 1 || o.Samples > 10 || o.TopN < 1 || o.TopN > 1000 || o.CandidateLimitPerFamily < 1 || o.CandidateLimitPerFamily > 65536 {
 		return errors.New("workers/samples/topN/candidate limit out of range")
 	}
 	if o.PerRegionLimit < 0 || o.PerRegionLimit > 1000 {
 		return errors.New("perRegionLimit must be between 0 and 1000")
+	}
+	if o.SourceCacheMaxAgeHours < 0 || o.SourceCacheMaxAgeHours > 87600 {
+		return errors.New("sourceCacheMaxAgeHours must be between 0 and 87600")
 	}
 	if o.ConnectTimeoutMs < 100 || o.ConnectTimeoutMs > 60000 || o.ProbeTimeoutMs < o.ConnectTimeoutMs || o.ProbeTimeoutMs > 120000 || o.MaxLossPercent < 0 || o.MaxLossPercent > 99 {
 		return errors.New("invalid timeout or loss threshold")
@@ -203,6 +224,26 @@ func (c Config) Validate() error {
 		}
 		if p.Family != "ipv4" && p.Family != "ipv6" && p.Family != "dual" {
 			return errors.New("invalid address family")
+		}
+		if math.IsNaN(p.MaxLatencyMs) || math.IsInf(p.MaxLatencyMs, 0) || p.MaxLatencyMs < 0 || p.MaxLatencyMs > 120000 {
+			return errors.New("maxLatencyMs must be between 0 and 120000")
+		}
+		if len(p.IncludeRegions) > 256 || len(p.ExcludeRegions) > 256 {
+			return errors.New("region selection exceeds 256 entries")
+		}
+		included := map[string]bool{}
+		for _, value := range p.IncludeRegions {
+			name, ok := region.Resolve(value)
+			if !ok {
+				return fmt.Errorf("unknown included region: %s", value)
+			}
+			included[name] = true
+		}
+		for _, value := range p.ExcludeRegions {
+			name, ok := region.Resolve(value)
+			if !ok || included[name] {
+				return fmt.Errorf("unknown or conflicting excluded region: %s", value)
+			}
 		}
 		ports := map[int]bool{}
 		for _, n := range append(append([]int{}, p.HTTPPorts...), p.HTTPSPorts...) {

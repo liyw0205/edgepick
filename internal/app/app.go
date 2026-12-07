@@ -16,7 +16,11 @@ import (
 	"github.com/liyw0205/edgepick/internal/auth"
 	"github.com/liyw0205/edgepick/internal/backup"
 	"github.com/liyw0205/edgepick/internal/config"
+	"github.com/liyw0205/edgepick/internal/health"
 	"github.com/liyw0205/edgepick/internal/jobs"
+	"github.com/liyw0205/edgepick/internal/maintenance"
+	"github.com/liyw0205/edgepick/internal/restart"
+	"github.com/liyw0205/edgepick/internal/retention"
 	"github.com/liyw0205/edgepick/internal/scheduler"
 	"github.com/liyw0205/edgepick/internal/store"
 	"github.com/liyw0205/edgepick/internal/subscription"
@@ -26,24 +30,30 @@ import (
 var ErrConflict = errors.New("configuration changed; reload before saving")
 
 type App struct {
-	mu              sync.RWMutex
-	Store           *store.Store
-	Auth            *auth.Manager
-	Jobs            *jobs.Manager
-	Subscriptions   *subscription.Manager
-	Scheduler       *scheduler.Manager
-	Updater         *updater.Manager
-	Backups         *backup.Manager
-	restoreMu       sync.Mutex
-	restoring       atomic.Bool
-	config          config.Config
-	ControlKey      string
-	InstanceID      string
-	Version         string
-	StartedAt       time.Time
-	ListeningServer config.Server
-	Shutdown        chan struct{}
-	shutdownOnce    sync.Once
+	mu               sync.RWMutex
+	Store            *store.Store
+	Auth             *auth.Manager
+	Jobs             *jobs.Manager
+	Subscriptions    *subscription.Manager
+	Scheduler        *scheduler.Manager
+	Updater          *updater.Manager
+	Backups          *backup.Manager
+	Coordinator      maintenance.Coordinator
+	Restart          *restart.Manager
+	Retention        *retention.Manager
+	Health           *health.Manager
+	backgroundCancel context.CancelFunc
+	backgroundWG     sync.WaitGroup
+	restoreMu        sync.Mutex
+	restoring        atomic.Bool
+	config           config.Config
+	ControlKey       string
+	InstanceID       string
+	Version          string
+	StartedAt        time.Time
+	ListeningServer  config.Server
+	Shutdown         chan struct{}
+	shutdownOnce     sync.Once
 }
 
 func Open(dir, version string, target ...string) (*App, error) {
@@ -94,6 +104,7 @@ func open(dir, version string, runScheduler bool, target ...string) (*App, error
 	}
 	a := &App{Store: s, Auth: authManager, Jobs: jobManager, config: c, ControlKey: key, InstanceID: store.Secret(), Version: version, StartedAt: time.Now(), Shutdown: make(chan struct{})}
 	a.ListeningServer = c.Server
+	a.Restart = restart.New(s, &a.Coordinator)
 	a.Backups = backup.New(s)
 	targetName := ""
 	if len(target) > 0 {
@@ -105,6 +116,8 @@ func open(dir, version string, runScheduler bool, target ...string) (*App, error
 		return nil, err
 	}
 	a.Updater.Shutdown = a.RequestShutdown
+	a.Updater.Maintenance = &a.Coordinator
+	a.Jobs.Maintenance = &a.Coordinator
 	a.Jobs.Blocked = a.Maintenance
 	a.Subscriptions, err = subscription.Open(s, a.Jobs.Results)
 	if err != nil {
@@ -112,8 +125,18 @@ func open(dir, version string, runScheduler bool, target ...string) (*App, error
 		return nil, err
 	}
 	a.Subscriptions.Blocked = a.Maintenance
+	a.Subscriptions.Maintenance = &a.Coordinator
+	a.Retention = retention.New(s, a.Jobs, a.Subscriptions, a.Updater)
+	a.Retention.Blocked = a.Maintenance
+	a.Retention.CurrentConfig = a.Config
+	a.Health, err = health.Open(s, a.Jobs, &a.Coordinator)
+	if err != nil {
+		a.Jobs.Close()
+		return nil, err
+	}
+	a.Health.Blocked = a.Maintenance
 	a.Updater.Begin = func() error {
-		if a.restoring.Load() || a.Jobs.Active() != "" || a.Subscriptions.Busy() {
+		if a.restoring.Load() || a.Restart.State().Busy() || a.Jobs.Active() != "" || a.Subscriptions.Busy() {
 			return errors.New("wait for optimization and subscription generation to finish before updating")
 		}
 		return nil
@@ -141,6 +164,7 @@ func open(dir, version string, runScheduler bool, target ...string) (*App, error
 				return items, err
 			}
 			publication, err := a.Subscriptions.Generate(ctx, c, items[i].SubscriptionID)
+			items[i].Report = publication.GenerationReport
 			if err != nil {
 				items[i].State = "failed"
 				items[i].Error = err.Error()
@@ -166,12 +190,18 @@ func open(dir, version string, runScheduler bool, target ...string) (*App, error
 	a.Scheduler.GetJob = a.Jobs.Get
 	if runScheduler {
 		a.Scheduler.Run()
+		a.runMaintenance()
 	}
 	ok = true
 	return a, nil
 }
 
 func (a *App) Close() error {
+	if a.backgroundCancel != nil {
+		a.backgroundCancel()
+	}
+	a.backgroundWG.Wait()
+	a.Health.Close()
 	a.Updater.Close()
 	a.Scheduler.Close()
 	a.Jobs.Close()
@@ -224,6 +254,11 @@ func merge(target, patch map[string]any) {
 	}
 }
 func (a *App) PatchConfig(patch map[string]any) (config.Config, bool, error) {
+	release, err := a.Coordinator.Work()
+	if err != nil {
+		return config.Config{}, false, err
+	}
+	defer release()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.Maintenance() {
@@ -253,7 +288,7 @@ func (a *App) PatchConfig(patch map[string]any) (config.Config, bool, error) {
 	var current map[string]any
 	_ = json.Unmarshal(b, &current)
 	merge(current, patch)
-	b, err := json.Marshal(current)
+	b, err = json.Marshal(current)
 	if err != nil {
 		return config.Config{}, false, err
 	}
@@ -267,8 +302,9 @@ func (a *App) PatchConfig(patch map[string]any) (config.Config, bool, error) {
 	if err = next.Validate(); err != nil {
 		return config.Config{}, false, err
 	}
-	restart := next.Server.Bind != a.config.Server.Bind || next.Server.Port != a.config.Server.Port
-	if restart {
+	changed := next.Server.Bind != a.config.Server.Bind || next.Server.Port != a.config.Server.Port
+	restart := next.Server.Bind != a.ListeningServer.Bind || next.Server.Port != a.ListeningServer.Port
+	if changed && restart {
 		listener, err := net.Listen("tcp", next.Server.Address())
 		if err != nil {
 			return config.Config{}, false, fmt.Errorf("cannot use new listen address: %w", err)

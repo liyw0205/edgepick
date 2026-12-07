@@ -90,7 +90,7 @@ func TestTraceRedirectAndWebSocketValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	validWS.Store(false)
-	if err := p.VerifyWS(context.Background(), c, opts, edge); err == nil {
+	if err := p.VerifyWS(context.Background(), c, opts, edge); err == nil || Category(err) != "ws" {
 		t.Fatal("plain 200 accepted as WebSocket")
 	}
 }

@@ -21,6 +21,7 @@ for (const width of [320, 390, 1440]) {
       if (path === 'auth/session') return json({ csrf: 'fixture' })
       if (path === 'status') return json({ version: 'test', instanceId: 'fixture', port: 19199 })
       if (path === 'config') return json(config)
+      if (path === 'storage/retention') return json({preview:{items:[],bytes:0,token:'preview'},lastRun:{}})
       if (path === 'jobs') return json({ items: [] })
       if (path === 'storage/history' && route.request().method() === 'GET') {
         if (failHistoryScan) return route.fulfill({ status: 500, json: { error: { message: 'fixture scan failed' } } })

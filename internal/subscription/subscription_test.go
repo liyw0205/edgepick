@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/liyw0205/edgepick/internal/config"
 	"github.com/liyw0205/edgepick/internal/jobs"
@@ -178,5 +179,76 @@ func TestPublicationRotationAndFailurePreservesRevision(t *testing.T) {
 	}
 	if m.List()[0].Key != "" {
 		t.Fatal("list leaked key")
+	}
+}
+
+func TestPublicationQualityGatesPreserveCurrentRevision(t *testing.T) {
+	s, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	finished := time.Now().UTC()
+	snapshot := model.Snapshot{RunID: "quality", FinishedAt: finished, SortMetric: "tcpMeanMs", Results: []model.Result{
+		{Candidate: model.Candidate{IP: netip.MustParseAddr("192.0.2.1"), Port: 443, Scheme: "https"}, TraceVerified: true, TCPMeanMs: 5},
+		{Candidate: model.Candidate{IP: netip.MustParseAddr("192.0.2.2"), Port: 443, Scheme: "https"}, TraceVerified: true, TCPMeanMs: 10},
+	}}
+	m, err := Open(s, func(string, string) (model.Snapshot, error) { return snapshot, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := config.Default()
+	c.Edgetunnel.Host, c.Edgetunnel.UUID = "worker.example.net", "12345678-1234-4234-8234-123456789abc"
+	c.Optimization.VerifyWSBeforePublish = false
+	key := m.Settings()[0].Key
+	item, err := m.Generate(context.Background(), c, "official")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous, err := s.Read("subscriptions/official/"+item.CurrentRevision+".json", 8<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := m.List()[0]
+	updated.MinimumNodes = 2
+	if _, err = m.Save(updated, false); err != nil {
+		t.Fatal(err)
+	}
+	c.Optimization.VerifyWSBeforePublish = true
+	m.Verify = func(_ context.Context, candidate model.Candidate, _ config.Optimization, _ config.Edgetunnel) error {
+		if candidate.IP.String() == "192.0.2.2" {
+			return errors.New("fixture WS failure")
+		}
+		return nil
+	}
+	if _, err = m.Generate(context.Background(), c, "official"); err == nil || !strings.Contains(err.Error(), "minimum is 2") {
+		t.Fatalf("minimum node gate did not reject partial WS success: %v", err)
+	}
+	current, ok := m.Authorize(key)
+	if !ok || current.CurrentRevision != item.CurrentRevision {
+		t.Fatal("minimum node gate changed current pointer")
+	}
+	after, err := s.Read("subscriptions/official/"+item.CurrentRevision+".json", 8<<20)
+	if err != nil || string(after) != string(previous) {
+		t.Fatal("minimum node gate changed existing publication")
+	}
+
+	updated = m.List()[0]
+	updated.MinimumNodes = 0
+	updated.MaxResultAgeHours = 1
+	if _, err = m.Save(updated, false); err != nil {
+		t.Fatal(err)
+	}
+	snapshot.FinishedAt = time.Now().Add(-2 * time.Hour)
+	if _, err = m.Generate(context.Background(), c, "official"); err == nil || !strings.Contains(err.Error(), "maximum age") {
+		t.Fatalf("stale result gate did not reject publication: %v", err)
+	}
+	current, ok = m.Authorize(key)
+	if !ok || current.CurrentRevision != item.CurrentRevision {
+		t.Fatal("stale result gate changed current pointer")
+	}
+	after, err = s.Read("subscriptions/official/"+item.CurrentRevision+".json", 8<<20)
+	if err != nil || string(after) != string(previous) {
+		t.Fatal("stale result gate changed existing publication")
 	}
 }

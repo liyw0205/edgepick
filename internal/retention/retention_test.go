@@ -1,4 +1,4 @@
-package retention
+package retention_test
 
 import (
 	"errors"
@@ -11,6 +11,7 @@ import (
 
 	"github.com/liyw0205/edgepick/internal/app"
 	"github.com/liyw0205/edgepick/internal/model"
+	"github.com/liyw0205/edgepick/internal/retention"
 	"github.com/liyw0205/edgepick/internal/store"
 	"github.com/liyw0205/edgepick/internal/subscription"
 	"github.com/liyw0205/edgepick/internal/updater"
@@ -80,7 +81,7 @@ func TestHistoryListsOnlyUnreferencedArtifacts(t *testing.T) {
 		}
 	}
 
-	m := New(a.Store, a.Jobs, a.Subscriptions, a.Updater)
+	m := retention.New(a.Store, a.Jobs, a.Subscriptions, a.Updater)
 	got, err := m.List()
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +108,7 @@ func TestHistoryListsOnlyUnreferencedArtifacts(t *testing.T) {
 	}
 
 	for _, protected := range []string{"result:official:" + currentRun, "subscription:official:" + currentPublication} {
-		if err := m.Delete(protected); !errors.Is(err, ErrChanged) {
+		if err := m.Delete(protected); !errors.Is(err, retention.ErrChanged) {
 			t.Fatalf("protected item %q deletion error = %v", protected, err)
 		}
 	}
@@ -154,7 +155,7 @@ func TestHistorySkipsProfileWhenCurrentPointerCannotBeRead(t *testing.T) {
 				}
 			}
 
-			items, err := New(a.Store, a.Jobs, a.Subscriptions, a.Updater).List()
+			items, err := retention.New(a.Store, a.Jobs, a.Subscriptions, a.Updater).List()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -192,7 +193,7 @@ func TestHistoryProtectsBusyUpdateAndListsFinishedUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	items, err := New(a.Store, a.Jobs, a.Subscriptions, a.Updater).List()
+	items, err := retention.New(a.Store, a.Jobs, a.Subscriptions, a.Updater).List()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,11 +215,11 @@ func TestHistoryDeleteRevalidatesItemIDs(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	m := New(a.Store, a.Jobs, a.Subscriptions, a.Updater)
-	if err := m.Delete("../../config.json"); !errors.Is(err, ErrChanged) {
+	m := retention.New(a.Store, a.Jobs, a.Subscriptions, a.Updater)
+	if err := m.Delete("../../config.json"); !errors.Is(err, retention.ErrChanged) {
 		t.Fatalf("unsafe item ID was accepted: %v", err)
 	}
-	if err := m.Delete(fmt.Sprintf("update:%s", "0123456789abcdef01234567")); !errors.Is(err, ErrChanged) {
+	if err := m.Delete(fmt.Sprintf("update:%s", "0123456789abcdef01234567")); !errors.Is(err, retention.ErrChanged) {
 		t.Fatalf("unknown item ID was accepted: %v", err)
 	}
 }

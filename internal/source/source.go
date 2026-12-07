@@ -28,7 +28,13 @@ type Parsed struct {
 	Candidates  []model.Candidate `json:"candidates"`
 	Diagnostics []Diagnostic      `json:"diagnostics"`
 	GeneratedAt string            `json:"generatedAt,omitempty"`
+	Report      *FetchReport      `json:"report,omitempty"`
 }
+
+var (
+	ErrInvalidResponse      = errors.New("source response is invalid")
+	ErrNoMatchingCandidates = errors.New("source contains no candidates matching the selected family and ports")
+)
 
 func allowsFamily(ip netip.Addr, family string) bool {
 	return family == "dual" || family == "ipv4" && ip.Is4() || family == "ipv6" && ip.Is6()
@@ -52,6 +58,7 @@ func Parse(content []byte, s config.Source, p config.Profile, limit int, seed in
 		return Parsed{}, errors.New("source exceeds 16 MiB")
 	}
 	result := Parsed{Candidates: []model.Candidate{}, Diagnostics: []Diagnostic{}}
+	validEntries := 0
 	ports := selectedPorts(p)
 	ipSeen := map[netip.Addr]bool{}
 	familyCounts := map[bool]int{}
@@ -93,16 +100,16 @@ func Parse(content []byte, s config.Source, p config.Profile, limit int, seed in
 			} `json:"data"`
 		}
 		if err := json.Unmarshal(content, &document); err != nil {
-			return result, fmt.Errorf("invalid relay JSON: %w", err)
+			return result, fmt.Errorf("%w: invalid relay JSON", ErrInvalidResponse)
 		}
 		if document.Data == nil {
-			return result, errors.New("relay JSON requires a data array")
+			return result, fmt.Errorf("%w: relay JSON requires a data array", ErrInvalidResponse)
 		}
 		result.GeneratedAt = document.GeneratedAt
 		rand.New(rand.NewSource(seed)).Shuffle(len(document.Data), func(i, j int) { document.Data[i], document.Data[j] = document.Data[j], document.Data[i] })
 		for i, row := range document.Data {
 			ip, err := netip.ParseAddr(row.IP)
-			valid := err == nil && len(row.Ports) > 0 && len(row.Ports) <= 32
+			valid := err == nil && ip.Zone() == "" && len(row.Ports) > 0 && len(row.Ports) <= 32
 			for _, n := range row.Ports {
 				if n < 1 || n > 65535 {
 					valid = false
@@ -112,6 +119,7 @@ func Parse(content []byte, s config.Source, p config.Profile, limit int, seed in
 				result.Diagnostics = append(result.Diagnostics, Diagnostic{i + 1, "invalid IP or declared ports"})
 				continue
 			}
+			validEntries++
 			add(ip, row.Ports, "", "", row.Meta.Country)
 		}
 	} else if s.Kind == "csv" {
@@ -119,7 +127,7 @@ func Parse(content []byte, s config.Source, p config.Profile, limit int, seed in
 		r.FieldsPerRecord = -1
 		head, err := r.Read()
 		if err != nil {
-			return result, errors.New("CSV header required")
+			return result, fmt.Errorf("%w: CSV header required", ErrInvalidResponse)
 		}
 		columns := map[string]int{}
 		for i, h := range head {
@@ -130,7 +138,7 @@ func Parse(content []byte, s config.Source, p config.Profile, limit int, seed in
 			ipCol, ok = columns["host"]
 		}
 		if !ok {
-			return result, errors.New("CSV requires ip or host header")
+			return result, fmt.Errorf("%w: CSV requires ip or host header", ErrInvalidResponse)
 		}
 		get := func(row []string, key string) string {
 			i, ok := columns[key]
@@ -162,10 +170,11 @@ func Parse(content []byte, s config.Source, p config.Profile, limit int, seed in
 			if scheme != "" && scheme != "http" && scheme != "https" {
 				e = errors.New("invalid scheme")
 			}
-			if e != nil {
+			if e != nil || ip.Zone() != "" {
 				result.Diagnostics = append(result.Diagnostics, Diagnostic{line, "invalid IP, port or scheme"})
 				continue
 			}
+			validEntries++
 			add(ip, declared, scheme, get(row, "remark"), "")
 		}
 	} else {
@@ -179,6 +188,7 @@ func Parse(content []byte, s config.Source, p config.Profile, limit int, seed in
 			}
 			if prefix, err := netip.ParsePrefix(text); err == nil {
 				prefixes = append(prefixes, prefix.Masked())
+				validEntries++
 				continue
 			}
 			if s.Kind == "official" {
@@ -186,10 +196,14 @@ func Parse(content []byte, s config.Source, p config.Profile, limit int, seed in
 				continue
 			}
 			ip, port, scheme, remark, err := parseLine(text)
+			if err == nil && ip.Zone() != "" {
+				err = errors.New("IPv6 zone identifiers are not supported")
+			}
 			if err != nil {
 				result.Diagnostics = append(result.Diagnostics, Diagnostic{line, err.Error()})
 				continue
 			}
+			validEntries++
 			var declared []int
 			if port != 0 {
 				declared = []int{port}
@@ -205,7 +219,10 @@ func Parse(content []byte, s config.Source, p config.Profile, limit int, seed in
 	}
 	result.Candidates = Deduplicate(result.Candidates)
 	if len(result.Candidates) == 0 {
-		return result, errors.New("source contains no candidates matching the selected family and ports")
+		if validEntries == 0 && (len(result.Diagnostics) > 0 || len(strings.TrimSpace(string(content))) == 0) {
+			return result, ErrInvalidResponse
+		}
+		return result, ErrNoMatchingCandidates
 	}
 	return result, nil
 }

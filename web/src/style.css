@@ -83,6 +83,8 @@ summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .config-fold strong { font-size: 14px; }
 .config-fold small { text-align: right; overflow-wrap: anywhere; }
 .config-fold small > span { white-space: nowrap; }
+.listener-actions { flex-wrap: wrap; }
+.ip-cell.ipv4 { white-space: nowrap; }
 .config-fold[open] > summary .chevron { transform: rotate(180deg); }
 .fold-body { padding: 4px 0 18px; }
 .optimize-form .check + .check { margin-top: 8px; }
@@ -92,6 +94,11 @@ summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .client-item { padding: 16px 0; box-shadow: none; border-radius: 0; border-top: 1px solid var(--line); }
 .schedule-row h3, .source-row .check { overflow-wrap: anywhere; }
 .source-row input[type=checkbox] { flex-shrink: 0; }
+.source-report { grid-column: 1 / -1; display: grid; gap: 4px; min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
+.source-report strong { font-size: 14px; font-weight: 600; }
+.diagnostics { width: 100%; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
+.diagnostics summary { cursor: pointer; padding: 12px 0; }
+.diagnostics ul { padding-left: 24px; }
 body:has(dialog[open]) { overflow: hidden; }
 .editor-dialog {
   width: min(36rem, calc(100% - 24px)); max-width: 100%;

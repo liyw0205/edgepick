@@ -30,21 +30,40 @@ type Sample struct {
 }
 type Result struct {
 	Candidate
-	Samples          []Sample   `json:"samples"`
-	SuccessCount     int        `json:"successCount"`
-	LossPercent      float64    `json:"lossPercent"`
-	TCPMeanMs        float64    `json:"tcpMeanMs"`
-	TLSMeanMs        float64    `json:"tlsMeanMs"`
-	TTFBMeanMs       float64    `json:"ttfbMeanMs"`
-	TotalMeanMs      float64    `json:"totalMeanMs"`
-	ProxyMeanMs      float64    `json:"proxyMeanMs,omitempty"`
-	TraceVerified    bool       `json:"traceVerified"`
-	WSVerified       bool       `json:"wsVerified"`
-	ProtocolVerified bool       `json:"protocolVerified"`
-	Colo             string     `json:"colo"`
-	Region           string     `json:"region"`
-	Source           string     `json:"source"`
-	ObservedExitIP   netip.Addr `json:"observedExitIp"`
+	Diagnostics      *SampleDiagnostics   `json:"diagnostics,omitempty"`
+	Download         *DownloadMeasurement `json:"download,omitempty"`
+	Samples          []Sample             `json:"samples"`
+	SuccessCount     int                  `json:"successCount"`
+	LossPercent      float64              `json:"lossPercent"`
+	TCPMeanMs        float64              `json:"tcpMeanMs"`
+	TLSMeanMs        float64              `json:"tlsMeanMs"`
+	TTFBMeanMs       float64              `json:"ttfbMeanMs"`
+	TotalMeanMs      float64              `json:"totalMeanMs"`
+	ProxyMeanMs      float64              `json:"proxyMeanMs,omitempty"`
+	TraceVerified    bool                 `json:"traceVerified"`
+	WSVerified       bool                 `json:"wsVerified"`
+	ProtocolVerified bool                 `json:"protocolVerified"`
+	Colo             string               `json:"colo"`
+	Region           string               `json:"region"`
+	Source           string               `json:"source"`
+	ObservedExitIP   netip.Addr           `json:"observedExitIp"`
+}
+
+type SourceReport struct {
+	Family            string     `json:"family"`
+	SourceID          string     `json:"sourceId"`
+	SourceName        string     `json:"sourceName"`
+	Status            string     `json:"status"`
+	CheckedAt         time.Time  `json:"checkedAt"`
+	FetchedAt         *time.Time `json:"fetchedAt,omitempty"`
+	ValidatedAt       *time.Time `json:"validatedAt,omitempty"`
+	DeclaredAt        *time.Time `json:"declaredAt,omitempty"`
+	CacheUsed         bool       `json:"cacheUsed"`
+	CacheAgeSeconds   *int64     `json:"cacheAgeSeconds,omitempty"`
+	CandidateCount    int        `json:"candidateCount"`
+	InvalidEntryCount int        `json:"invalidEntryCount"`
+	FailureCategory   string     `json:"failureCategory,omitempty"`
+	Message           string     `json:"message,omitempty"`
 }
 
 func (r Result) LatencyMeanMs() float64 {
@@ -52,17 +71,22 @@ func (r Result) LatencyMeanMs() float64 {
 }
 
 type Snapshot struct {
-	RunID          string         `json:"runId"`
-	ProfileID      string         `json:"profileId"`
-	ConfigRevision int64          `json:"configRevision"`
-	StartedAt      time.Time      `json:"startedAt"`
-	FinishedAt     time.Time      `json:"finishedAt"`
-	Seed           int64          `json:"seed"`
-	Total          int            `json:"total"`
-	Results        []Result       `json:"results"`
-	Warnings       []string       `json:"warnings"`
-	SortMetric     string         `json:"sortMetric,omitempty"`
-	Parameters     *RunParameters `json:"parameters,omitempty"`
+	RunID          string            `json:"runId"`
+	OriginRunID    string            `json:"originRunId,omitempty"`
+	ProfileID      string            `json:"profileId"`
+	ConfigRevision int64             `json:"configRevision"`
+	StartedAt      time.Time         `json:"startedAt"`
+	FinishedAt     time.Time         `json:"finishedAt"`
+	Seed           int64             `json:"seed"`
+	Total          int               `json:"total"`
+	Results        []Result          `json:"results"`
+	Warnings       []string          `json:"warnings"`
+	SortMetric     string            `json:"sortMetric,omitempty"`
+	Parameters     *RunParameters    `json:"parameters,omitempty"`
+	SourceReports  []SourceReport    `json:"sourceReports,omitempty"`
+	Counts         *StageCounts      `json:"counts,omitempty"`
+	Diagnostics    *ProbeDiagnostics `json:"diagnostics,omitempty"`
+	Download       *DownloadReport   `json:"download,omitempty"`
 }
 
 // Only test parameters belong in snapshots; credentials and source URLs do not.
