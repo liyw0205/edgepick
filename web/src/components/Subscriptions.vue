@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { ArrowUpRight, Copy, Download, KeyRound, Laptop, Link, List, Plus, Pencil, QrCode, Save, Smartphone, Trash2 } from '@lucide/vue'
+import { ArrowUpRight, Copy, Download, ExternalLink, KeyRound, Laptop, Link, List, Plus, Pencil, QrCode, Save, Smartphone, Trash2 } from '@lucide/vue'
 import { api, APIError } from '../api'
 import { copyText } from '../clipboard'
 import { notify, reportError } from '../feedback'
@@ -109,7 +109,7 @@ watch(()=>[selected.value,current.value?.currentRevision],async(_,__,onCleanup)=
       <div class="section-title"><strong>{{label}}</strong><span class="row"><button class="icon-button" :title="`复制 ${label}`" @click="copy(links[format!]!)"><Copy :size="17"/></button><button class="icon-button" :title="`${label} 二维码`" @click="dialog=links[format!]!"><QrCode :size="17"/></button></span></div>
       <input class="mono" :aria-label="label+' 链接'" :value="links[format!]" readonly @focus="($event.target as HTMLInputElement).select()"/>
     </article></div>
-    <h3 v-if="clients.length">客户端</h3><div class="client-grid"><article v-for="client in clients" :key="client.id" class="client-item"><Smartphone v-if="client.platforms.includes('Android')||client.platforms.includes('iOS')" :size="24"/><Laptop v-else :size="24"/><div><h3>{{client.name}}</h3><p class="muted">{{client.platforms.join(' · ')}}</p></div><div class="row"><a v-if="importURL(client)" class="client-import" :href="importURL(client)" @click="notify('已请求打开客户端')"><ArrowUpRight :size="17"/>导入</a><button @click="copy(links[client.format]!)"><Copy :size="17"/>复制链接</button></div></article></div>
+    <h3 v-if="clients.length">客户端</h3><div class="client-grid"><article v-for="client in clients" :key="client.id" class="client-item"><Smartphone v-if="client.platforms.includes('Android')||client.platforms.includes('iOS')" :size="24"/><Laptop v-else :size="24"/><div><div class="client-heading"><h3>{{client.name}}</h3><a v-if="client.sourceUrl" class="client-source" :href="client.sourceUrl" :title="`${client.name} 官方项目`" :aria-label="`${client.name} 官方项目`" target="_blank" rel="noopener noreferrer"><ExternalLink :size="17"/></a></div><p class="muted">{{client.platforms.join(' · ')}}</p></div><div class="row"><a v-if="importURL(client)" class="client-import" :href="importURL(client)" @click="notify('已请求打开客户端')"><ArrowUpRight :size="17"/>导入</a><button @click="copy(links[client.format]!)"><Copy :size="17"/>复制链接</button></div></article></div>
   </EditorDialog>
   <EditorDialog v-if="nodeData" title="订阅节点" wide @close="nodeData=null">
     <div class="filterbar dialog-filter"><label>筛选节点<input v-model="search" placeholder="名称、地区或 IP" @input="nodeIndex=0"/></label><span class="muted">{{filteredNodes.length}} 个节点</span></div>
@@ -125,5 +125,11 @@ watch(()=>[selected.value,current.value?.currentRevision],async(_,__,onCleanup)=
   <LinkDialog v-if="dialog" :value="dialog" @close="dialog=''"/>
 </template>
 <style scoped>
-.client-import{display:inline-flex;align-items:center;gap:8px;min-height:44px;font-size:14px;text-decoration:none}
+.client-heading{display:flex;align-items:center;gap:8px;min-width:0}
+.client-heading h3{min-width:0;overflow-wrap:anywhere}
+.client-source{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;flex-shrink:0}
+.client-import{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;max-width:100%;padding:8px 12px;border:1px solid #d9e1df;border-radius:8px;background:#f4f6f3;color:inherit;box-shadow:var(--raised);font-size:14px;font-weight:500;text-decoration:none;overflow-wrap:anywhere}
+.client-import:hover{color:var(--accent)}
+.client-import:active{box-shadow:var(--inset)}
+.client-import svg{flex-shrink:0}
 </style>

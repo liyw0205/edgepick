@@ -15,11 +15,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"time"
 
 	"github.com/liyw0205/edgepick/internal/config"
+	"github.com/liyw0205/edgepick/internal/subscription"
 )
 
 func main() {
@@ -156,6 +158,13 @@ func run(archive string) (result error) {
 		CSRF string `json:"csrf"`
 	}
 	_ = json.Unmarshal(body, &session)
+	body, status, err = request("GET", "/api/clients", nil, "")
+	var catalogue struct {
+		Items []subscription.Client `json:"items"`
+	}
+	if err != nil || status != 200 || json.Unmarshal(body, &catalogue) != nil || !reflect.DeepEqual(catalogue.Items, subscription.Clients) {
+		return fmt.Errorf("client catalogue mismatch: status=%d error=%v", status, err)
+	}
 	body, status, err = request("GET", "/api/config", nil, "")
 	if err != nil || status != 200 {
 		return errors.New("cannot read config")

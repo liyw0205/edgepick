@@ -2,7 +2,7 @@
 
 Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
-当前版本：**v0.1.0-rc.25 候选版**。支持 Linux、Android arm64 / Termux、Windows 和 macOS。
+当前版本：**v0.1.0-rc.26 候选版**。支持 Linux、Android arm64 / Termux、Windows 和 macOS。
 
 - Go 单文件程序，内嵌手机与电脑网页管理界面，提供中文终端菜单。
 - 官方与中转优选、IPv4/IPv6、HTTP/HTTPS、分级下载测速、阶段续测和定时任务。
@@ -17,7 +17,7 @@ Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.sh -o edgepick-install.sh
-sh edgepick-install.sh --version v0.1.0-rc.25 --start
+sh edgepick-install.sh --version v0.1.0-rc.26 --start
 edgepick --version
 ```
 
@@ -27,7 +27,7 @@ Termux 默认安装到 `$PREFIX/bin`；Linux/macOS root 默认 `/usr/local/bin`�
 
 ```powershell
 Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.ps1 -OutFile edgepick-install.ps1
-./edgepick-install.ps1 -Version v0.1.0-rc.25 -Start
+./edgepick-install.ps1 -Version v0.1.0-rc.26 -Start
 ```
 
 普通用户安装到 `%LOCALAPPDATA%\Programs\EdgePick\bin`，管理员安装到 `%ProgramFiles%\EdgePick\bin`。安装器会添加 PATH，完成后新开终端。
@@ -49,7 +49,16 @@ edgepick stop            # 停止服务
 
 Linux root 数据目录为 `/var/lib/edgepick`，普通用户为 `$XDG_DATA_HOME/edgepick` 或 `~/.local/share/edgepick`。Termux、Windows、macOS 默认使用启动工作目录的 `.cfip/`，安装、启动、更新和卸载需使用同一工作目录；从别处运行程序时用 `edgepick --data-dir PATH ...` 指定原数据目录，维护脚本用 `--data-dir PATH`（PowerShell 脚本为 `-DataDir PATH`）。`EDGEPICK_DATA_DIR` 可为 POSIX 脚本及程序指定数据目录，显式参数优先。
 
-v2rayNG 导入后在“订阅设置”检查记录并更新订阅；同一 URL 不重复新增。手动复制的订阅 URL 也应填入订阅设置，不是作为节点配置从剪贴板导入。
+订阅窗口提供以下 Android 客户端的导入按钮、对应格式的复制链接和官方项目入口：
+
+| 客户端 | 订阅格式 |
+| --- | --- |
+| [v2rayNG](https://github.com/2dust/v2rayNG) | V2Ray Base64 |
+| [FlClash](https://github.com/chen08209/FlClash) | Mihomo YAML |
+| [Clash Meta for Android](https://github.com/MetaCubeX/ClashMetaForAndroid) | Mihomo YAML |
+| [NekoBox for Android](https://github.com/Matsuridayo/NekoBoxForAndroid) | V2Ray Base64 |
+
+打开客户端不代表导入完成，需在应用内确认并更新订阅。v2rayNG 在“订阅设置”检查记录，同一 URL 不重复新增；手动复制的订阅 URL 也应填入订阅设置，不是作为节点配置从剪贴板导入。NekoBox 使用上述上游的 GitHub 发行版；上游说明 Google Play 版本自 2024 年 5 月起由第三方控制、非开源，不属于本项目兼容范围。实际 APP 导入仍需对应设备验收。
 
 ## 更新
 
@@ -71,7 +80,7 @@ Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scrip
 
 可用 `--source gh-proxy` / `-Source gh-proxy` 选择加速源，或 `--version TAG` / `-Version TAG` 指定较新版本；版本信息仍通过 GitHub 直连获取。不要对运行中的服务重新执行安装脚本。
 
-rc.25 起更新请求使用 HTTP/1.1，避开对端 HTTP/2 `INTERNAL_ERROR`。旧版本遇到此错误，可在网页选择可用加速源后重试，或运行 `sh edgepick-update.sh --source gh-proxy --version v0.1.0-rc.25`（PowerShell 为 `./edgepick-update.ps1 -Source gh-proxy -Version v0.1.0-rc.25`）。源测试只检查响应头，不保证完整下载；失败时旧版本和数据保留，不会跳过校验或自动切换来源。
+rc.25 起更新请求使用 HTTP/1.1，避开对端 HTTP/2 `INTERNAL_ERROR`。旧版本遇到此错误，可在网页选择可用加速源后重试，或运行 `sh edgepick-update.sh --source gh-proxy --version v0.1.0-rc.26`（PowerShell 为 `./edgepick-update.ps1 -Source gh-proxy -Version v0.1.0-rc.26`）。源测试只检查响应头，不保证完整下载；失败时旧版本和数据保留，不会跳过校验或自动切换来源。
 
 POSIX 更新和卸载脚本自动识别解压包、脚本旁或当前目录的 `bin/edgepick` / `edgepick`、PATH、`$PREFIX/bin`、`~/.local/bin`、旧版 `~/bin` 和 `/usr/local/bin`。显式 `--install-dir PREFIX` 或 `EDGEPICK_BIN` 优先，不递归扫描；多套安装请指定路径，`PREFIX` 不含末尾的 `bin`。Windows 可用 `-InstallDir PREFIX` 指定安装。
 
