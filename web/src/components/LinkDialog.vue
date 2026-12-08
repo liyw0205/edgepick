@@ -7,7 +7,7 @@ import { reportError } from '../feedback'
 import EditorDialog from './EditorDialog.vue'
 const props=defineProps<{value:string}>(),emit=defineEmits<{close:[]}>()
 const input=ref<HTMLInputElement>(),copied=ref(false),qr=ref('')
-async function copy(){copied.value=await copyText(props.value);if(!copied.value){await nextTick();input.value?.focus();input.value?.select();reportError('浏览器未允许复制，链接已选中')}}
+async function copy(){copied.value=false;copied.value=await copyText(props.value);if(!copied.value){await nextTick();input.value?.focus();input.value?.select();reportError('浏览器未允许复制，链接已选中')}}
 onMounted(async()=>{input.value?.focus();input.value?.select();try{qr.value=await QRCode.toDataURL(props.value,{width:256,margin:2,errorCorrectionLevel:'M'})}catch{qr.value=''}})
 </script>
 <template>

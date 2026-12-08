@@ -2,7 +2,7 @@
 
 Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
-当前为 **v0.1.0-rc.23 候选版本**。安装、更新、卸载的常用命令直接见 [项目 README](../README.md)，本文提供详细配置和运行说明。发行包和校验文件由版本标签工作流打包发布，见 [发行版下载](https://github.com/liyw0205/edgepick/releases)。安装候选版需明确指定版本。
+当前为 **v0.1.0-rc.24 候选版本**。安装、更新、卸载的常用命令直接见 [项目 README](../README.md)，本文提供详细配置和运行说明。发行包和校验文件由版本标签工作流打包发布，见 [发行版下载](https://github.com/liyw0205/edgepick/releases)。安装候选版需明确指定版本。
 
 - Go 单文件程序，内嵌适配手机和电脑的网页管理界面，同时提供彩色终端菜单。
 - 默认端口 **19199**，可配置；Linux 数据按系统/用户环境保存，不跟随工作目录或二进制位置。其他平台暂保留工作目录的 `.cfip/`。
@@ -23,7 +23,7 @@ Linux 以 root 执行时默认安装到 `/usr/local/bin`，数据保存到 `/var
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.sh -o edgepick-install.sh
-sh edgepick-install.sh --version v0.1.0-rc.23 --start
+sh edgepick-install.sh --version v0.1.0-rc.24 --start
 edgepick --version
 ```
 
@@ -31,7 +31,7 @@ edgepick --version
 
 ```powershell
 Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.ps1 -OutFile edgepick-install.ps1
-./edgepick-install.ps1 -Version v0.1.0-rc.23 -Start
+./edgepick-install.ps1 -Version v0.1.0-rc.24 -Start
 edgepick.exe --version
 ```
 
@@ -78,7 +78,7 @@ edgepick start
 ./bin/edgepick update check
 ./bin/edgepick update sources
 ./bin/edgepick update test --source gh-proxy
-./bin/edgepick update install --version v0.1.0-rc.23 --source gh-proxy
+./bin/edgepick update install --version v0.1.0-rc.24 --source gh-proxy
 ./bin/edgepick stop
 ```
 
@@ -132,7 +132,9 @@ edgepick start
 
 “日志”页独立显示程序更新、优选任务和定时任务最近执行结果。程序更新保留最近 50 条，可查看时间、前后版本、错误原文与结果 JSON，重启和下一次更新后仍保留。已结束任务的失败和回滚说明只在当次操作用吐司提醒，重新进入页面不重复弹出；历史目标和进度不常驻业务页面。恢复未完成、连接故障、配置错误仍会提示。日志刷新不会覆盖设置表单草稿。
 
-网页版按当前页面的协议、IP 或域名及端口生成订阅链接，复制、二维码和客户端导入使用同一地址。普通 HTTP 页面或剪贴板权限被拒时会尝试兼容复制，仍不允许时打开并选中链接，不显示虚假的复制成功。终端默认使用本机服务地址，也可以用 `--base-url` 指定其他设备能访问的地址。
+网页版按当前页面的协议、IP 或域名及端口生成订阅链接，复制、二维码和客户端导入使用同一地址。复制先在点击事件中尝试兼容方式，失败才使用浏览器剪贴板 API；API 超过 2 秒无响应或被拒时打开并选中链接，不一直等待或显示虚假的复制成功。终端默认使用本机服务地址，也可以用 `--base-url` 指定其他设备能访问的地址。
+
+v2rayNG 使用 `v2rayng://install-sub?url=...#订阅名称` 请求导入，通过真实链接触发客户端。打开应用不代表已完成导入；在“订阅设置”检查记录，再更新订阅拉取节点。同一完整 URL 通常不重复新增。手动使用复制的 V2Ray Base64 URL 时，应在“订阅设置”添加 URL，而不是把 URL 当作节点配置从剪贴板导入。项目不会为重复导入轮换密钥或给 URL 添加随机参数；实际 APP 导入需要对应设备验收。
 
 订阅地址、二维码和客户端导入在弹窗内显示；“订阅节点”窗口可筛选和查看当前发布的节点。默认节点名为 `{name}#{region}#{source}#{ip}#{latency}`，例如 `我的订阅#中国香港#official#192.0.2.1#12.34ms`。订阅配置可修改格式，支持 `{name}`、`{region}`、`{source}`、`{ip}`、`{latency}`、`{port}`、`{index}`；来源为 `official` 或 `relay`。升级自动迁移旧默认格式，自定义格式保持不变。新生成订阅的延迟使用平均 TCP 延迟，重名会自动加序号以保证客户端标签唯一；已发布的旧订阅快照保持不变，需重新生成才应用当前延迟。
 

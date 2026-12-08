@@ -2,7 +2,7 @@
 
 Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
-当前版本：**v0.1.0-rc.23 候选版**。支持 Linux、Android arm64 / Termux、Windows 和 macOS。
+当前版本：**v0.1.0-rc.24 候选版**。支持 Linux、Android arm64 / Termux、Windows 和 macOS。
 
 - Go 单文件程序，内嵌手机与电脑网页管理界面，提供中文终端菜单。
 - 官方与中转优选、IPv4/IPv6、HTTP/HTTPS、分级下载测速、阶段续测和定时任务。
@@ -17,7 +17,7 @@ Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.sh -o edgepick-install.sh
-sh edgepick-install.sh --version v0.1.0-rc.23 --start
+sh edgepick-install.sh --version v0.1.0-rc.24 --start
 edgepick --version
 ```
 
@@ -27,7 +27,7 @@ Termux 默认安装到 `$PREFIX/bin`；Linux/macOS root 默认 `/usr/local/bin`�
 
 ```powershell
 Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.ps1 -OutFile edgepick-install.ps1
-./edgepick-install.ps1 -Version v0.1.0-rc.23 -Start
+./edgepick-install.ps1 -Version v0.1.0-rc.24 -Start
 ```
 
 普通用户安装到 `%LOCALAPPDATA%\Programs\EdgePick\bin`，管理员安装到 `%ProgramFiles%\EdgePick\bin`。安装器会添加 PATH，完成后新开终端。
@@ -48,6 +48,8 @@ edgepick stop            # 停止服务
 默认端口 **19199**。Linux 安装器自动注册可用 systemd，网页可开关自启；其他平台使用后台运行，不自动安装系统启动项。
 
 Linux root 数据目录为 `/var/lib/edgepick`，普通用户为 `$XDG_DATA_HOME/edgepick` 或 `~/.local/share/edgepick`。Termux、Windows、macOS 默认使用启动工作目录的 `.cfip/`，安装、启动、更新和卸载需使用同一工作目录；从别处运行程序时用 `edgepick --data-dir PATH ...` 指定原数据目录，维护脚本用 `--data-dir PATH`（PowerShell 脚本为 `-DataDir PATH`）。`EDGEPICK_DATA_DIR` 可为 POSIX 脚本及程序指定数据目录，显式参数优先。
+
+v2rayNG 导入后在“订阅设置”检查记录并更新订阅；同一 URL 不重复新增。手动复制的订阅 URL 也应填入订阅设置，不是作为节点配置从剪贴板导入。
 
 ## 更新
 

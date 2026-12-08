@@ -58,7 +58,7 @@ async function showNodes(){await act(async()=>{const result=await api(`subscript
 async function rotate(){if(!confirm('轮换后旧订阅链接立即失效，继续？'))return;await act(async()=>{await api(`subscriptions/${selected.value}/rotate-key`,'POST');links.value={};await load();notify('订阅密钥已轮换')})}
 async function remove(){if(['official','relay'].includes(selected.value)||!confirm('删除后该订阅密钥立即失效，继续？'))return;await act(async()=>{await api(`subscriptions/${selected.value}`,'DELETE');links.value={};await load();selected.value=items.value[0]?.id||'';notify('订阅已删除')})}
 async function copy(value:string){if(await copyText(value))notify('订阅链接已复制');else{dialog.value=value;await nextTick();reportError('浏览器未允许复制，链接已选中')}}
-function importClient(client:any){const link=links.value[client.format];if(!link)return;location.href=client.scheme.replace('{url}',encodeURIComponent(link)).replace('{name}',encodeURIComponent(current.value.name));notify('已请求打开客户端')}
+function importURL(client:any){const link=links.value[client.format];if(!link||!client.scheme)return '';return client.scheme.replace('{url}',encodeURIComponent(link)).replace('{name}',encodeURIComponent(current.value.name))}
 onMounted(()=>act(load))
 watch(selected,()=>{generationReport.value=null})
 watch(()=>[selected.value,current.value?.currentRevision],async(_,__,onCleanup)=>{
@@ -109,7 +109,7 @@ watch(()=>[selected.value,current.value?.currentRevision],async(_,__,onCleanup)=
       <div class="section-title"><strong>{{label}}</strong><span class="row"><button class="icon-button" :title="`复制 ${label}`" @click="copy(links[format!]!)"><Copy :size="17"/></button><button class="icon-button" :title="`${label} 二维码`" @click="dialog=links[format!]!"><QrCode :size="17"/></button></span></div>
       <input class="mono" :aria-label="label+' 链接'" :value="links[format!]" readonly @focus="($event.target as HTMLInputElement).select()"/>
     </article></div>
-    <h3 v-if="clients.length">客户端</h3><div class="client-grid"><article v-for="client in clients" :key="client.id" class="client-item"><Smartphone v-if="client.platforms.includes('Android')||client.platforms.includes('iOS')" :size="24"/><Laptop v-else :size="24"/><div><h3>{{client.name}}</h3><p class="muted">{{client.platforms.join(' · ')}}</p></div><div class="row"><button v-if="client.scheme" @click="importClient(client)"><ArrowUpRight :size="17"/>导入</button><button @click="copy(links[client.format]!)"><Copy :size="17"/>复制链接</button></div></article></div>
+    <h3 v-if="clients.length">客户端</h3><div class="client-grid"><article v-for="client in clients" :key="client.id" class="client-item"><Smartphone v-if="client.platforms.includes('Android')||client.platforms.includes('iOS')" :size="24"/><Laptop v-else :size="24"/><div><h3>{{client.name}}</h3><p class="muted">{{client.platforms.join(' · ')}}</p></div><div class="row"><a v-if="importURL(client)" class="client-import" :href="importURL(client)" @click="notify('已请求打开客户端')"><ArrowUpRight :size="17"/>导入</a><button @click="copy(links[client.format]!)"><Copy :size="17"/>复制链接</button></div></article></div>
   </EditorDialog>
   <EditorDialog v-if="nodeData" title="订阅节点" wide @close="nodeData=null">
     <div class="filterbar dialog-filter"><label>筛选节点<input v-model="search" placeholder="名称、地区或 IP" @input="nodeIndex=0"/></label><span class="muted">{{filteredNodes.length}} 个节点</span></div>
@@ -124,3 +124,6 @@ watch(()=>[selected.value,current.value?.currentRevision],async(_,__,onCleanup)=
   </EditorDialog>
   <LinkDialog v-if="dialog" :value="dialog" @close="dialog=''"/>
 </template>
+<style scoped>
+.client-import{display:inline-flex;align-items:center;gap:8px;min-height:44px;font-size:14px;text-decoration:none}
+</style>

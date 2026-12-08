@@ -501,12 +501,13 @@ test('source requests stop at the browser 10000ms deadline',async({page})=>{
   await expect(dialog.getByRole('button',{name:'批量测速'})).toBeEnabled()
 })
 
-for(const mode of ['http','denied','blocked'] as const){
-  test(`subscription copy inside modal with ${mode} clipboard`,async({page})=>{
+for(const mode of ['http','denied','blocked','pending','pending-blocked'] as const){
+  test(`subscription copy inside modal with ${mode} clipboard`,async({page,context})=>{
     const link='http://panel.example:19199/v2ray?token='+ 'a'.repeat(64)
+    await context.grantPermissions(['clipboard-read','clipboard-write'],{origin:'http://127.0.0.1:4173'})
     await page.addInitScript(mode=>{
-      if(mode!=='http')Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:()=>Promise.reject(new DOMException('Permission denied','NotAllowedError'))}})
-      if(mode==='blocked')document.execCommand=()=>false
+      if(mode!=='http')Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:()=>mode.startsWith('pending')?new Promise(()=>{}):Promise.reject(new DOMException('Permission denied','NotAllowedError'))}})
+      if(mode==='blocked'||mode==='pending-blocked')document.execCommand=()=>false
       ;(window as any).__copies=[]
       document.addEventListener('copy',()=>{
         const input=document.activeElement as HTMLTextAreaElement
@@ -531,7 +532,7 @@ for(const mode of ['http','denied','blocked'] as const){
     const links=page.getByRole('dialog',{name:'订阅地址',exact:true})
     await links.getByTitle('复制 V2Ray Base64').click()
     const qr=page.getByRole('dialog',{name:'订阅链接',exact:true})
-    if(mode==='blocked'){
+    if(mode==='blocked'||mode==='pending-blocked'){
       await expect(qr).toBeVisible()
       await expect(qr.getByRole('alert')).toContainText('浏览器未允许复制')
       expect(await qr.getByLabel('URL',{exact:true}).evaluate((el:HTMLInputElement)=>document.activeElement===el&&el.value.slice(el.selectionStart!,el.selectionEnd!))).toBe(link)
@@ -550,5 +551,47 @@ for(const mode of ['http','denied','blocked'] as const){
     await qr.getByTitle('关闭',{exact:true}).click()
     await links.locator('.client-item').getByRole('button',{name:'复制链接',exact:true}).click()
     expect(await page.evaluate(()=>(window as any).__copies[2])).toEqual({value:link,dialog:'订阅地址'})
+    const reader=await context.newPage()
+    try{
+      await reader.route('**/api/**',route=>route.fulfill({json:{setupRequired:true}}))
+      await reader.goto('http://127.0.0.1:4173/')
+      await expect.poll(()=>reader.evaluate(()=>navigator.clipboard.readText())).toBe(link)
+      await page.bringToFront()
+      await links.getByTitle('复制 Mihomo YAML').click()
+      await reader.bringToFront()
+      await expect.poll(()=>reader.evaluate(()=>navigator.clipboard.readText())).toBe(link.replace('/v2ray?','/clash?'))
+      await page.bringToFront()
+      await links.getByTitle('复制 V2Ray Base64').click()
+      await reader.bringToFront()
+      await expect.poll(()=>reader.evaluate(()=>navigator.clipboard.readText())).toBe(link)
+    }finally{await reader.close()}
   })
+}
+
+for(const width of [320,390,1440]){
+test(`v2rayNG import is a named subscription link with the exact encoded URL at ${width}px`,async({page},testInfo)=>{
+  await page.setViewportSize({width,height:800})
+  const link='https://panel.example/v2ray?token='+ 'a'.repeat(64)+'&format=v2ray'
+  const name='EdgePick official #1'
+  await page.route('**/api/subscriptions',route=>route.fulfill({json:{items:[{id:'official',name,profileIds:['official'],family:'dual',scheme:'all',nodeLimit:50,nodeCount:11,currentRevision:'published',revision:2}]}}))
+  await page.route('**/api/subscriptions/official/links',route=>route.fulfill({json:{links:{v2ray:link}}}))
+  await page.route('**/api/clients',route=>route.fulfill({json:{items:[{id:'v2rayng',name:'v2rayNG',platforms:['Android'],format:'v2ray',scheme:'v2rayng://install-sub?url={url}#{name}'}]}}))
+  await page.goto('/subscriptions')
+  await page.getByLabel('Token',{exact:true}).fill('fixture8')
+  await page.getByLabel('确认 Token').fill('fixture8')
+  await page.getByRole('button',{name:'保存并进入'}).click()
+  await page.getByRole('button',{name:'获取链接',exact:true}).click()
+  const client=page.getByRole('dialog',{name:'订阅地址',exact:true}).locator('.client-item')
+  const button=client.getByRole('link',{name:'导入',exact:true})
+  await expect(button).toBeVisible()
+  const uri=new URL((await button.getAttribute('href'))!)
+  expect(uri.protocol).toBe('v2rayng:')
+  expect(uri.hostname).toBe('install-sub')
+  expect(uri.searchParams.get('url')).toBe(link)
+  expect(decodeURIComponent(uri.hash.slice(1))).toBe(name)
+  expect(await page.getByRole('alert').count()).toBe(0)
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth)).toBe(false)
+  await button.scrollIntoViewIfNeeded()
+  await page.screenshot({path:testInfo.outputPath(`v2rayng-import-${width}.png`),fullPage:true,animations:'disabled'})
+})
 }
