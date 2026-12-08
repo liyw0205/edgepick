@@ -2,7 +2,7 @@
 
 Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
-当前版本：**v0.1.0-rc.24 候选版**。支持 Linux、Android arm64 / Termux、Windows 和 macOS。
+当前版本：**v0.1.0-rc.25 候选版**。支持 Linux、Android arm64 / Termux、Windows 和 macOS。
 
 - Go 单文件程序，内嵌手机与电脑网页管理界面，提供中文终端菜单。
 - 官方与中转优选、IPv4/IPv6、HTTP/HTTPS、分级下载测速、阶段续测和定时任务。
@@ -17,7 +17,7 @@ Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.sh -o edgepick-install.sh
-sh edgepick-install.sh --version v0.1.0-rc.24 --start
+sh edgepick-install.sh --version v0.1.0-rc.25 --start
 edgepick --version
 ```
 
@@ -27,7 +27,7 @@ Termux 默认安装到 `$PREFIX/bin`；Linux/macOS root 默认 `/usr/local/bin`�
 
 ```powershell
 Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.ps1 -OutFile edgepick-install.ps1
-./edgepick-install.ps1 -Version v0.1.0-rc.24 -Start
+./edgepick-install.ps1 -Version v0.1.0-rc.25 -Start
 ```
 
 普通用户安装到 `%LOCALAPPDATA%\Programs\EdgePick\bin`，管理员安装到 `%ProgramFiles%\EdgePick\bin`。安装器会添加 PATH，完成后新开终端。
@@ -70,6 +70,8 @@ Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scrip
 ```
 
 可用 `--source gh-proxy` / `-Source gh-proxy` 选择加速源，或 `--version TAG` / `-Version TAG` 指定较新版本；版本信息仍通过 GitHub 直连获取。不要对运行中的服务重新执行安装脚本。
+
+rc.25 起更新请求使用 HTTP/1.1，避开对端 HTTP/2 `INTERNAL_ERROR`。旧版本遇到此错误，可在网页选择可用加速源后重试，或运行 `sh edgepick-update.sh --source gh-proxy --version v0.1.0-rc.25`（PowerShell 为 `./edgepick-update.ps1 -Source gh-proxy -Version v0.1.0-rc.25`）。源测试只检查响应头，不保证完整下载；失败时旧版本和数据保留，不会跳过校验或自动切换来源。
 
 POSIX 更新和卸载脚本自动识别解压包、脚本旁或当前目录的 `bin/edgepick` / `edgepick`、PATH、`$PREFIX/bin`、`~/.local/bin`、旧版 `~/bin` 和 `/usr/local/bin`。显式 `--install-dir PREFIX` 或 `EDGEPICK_BIN` 优先，不递归扫描；多套安装请指定路径，`PREFIX` 不含末尾的 `bin`。Windows 可用 `-InstallDir PREFIX` 指定安装。
 

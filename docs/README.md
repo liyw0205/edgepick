@@ -2,7 +2,7 @@
 
 Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
-当前为 **v0.1.0-rc.24 候选版本**。安装、更新、卸载的常用命令直接见 [项目 README](../README.md)，本文提供详细配置和运行说明。发行包和校验文件由版本标签工作流打包发布，见 [发行版下载](https://github.com/liyw0205/edgepick/releases)。安装候选版需明确指定版本。
+当前为 **v0.1.0-rc.25 候选版本**。安装、更新、卸载的常用命令直接见 [项目 README](../README.md)，本文提供详细配置和运行说明。发行包和校验文件由版本标签工作流打包发布，见 [发行版下载](https://github.com/liyw0205/edgepick/releases)。安装候选版需明确指定版本。
 
 - Go 单文件程序，内嵌适配手机和电脑的网页管理界面，同时提供彩色终端菜单。
 - 默认端口 **19199**，可配置；Linux 数据按系统/用户环境保存，不跟随工作目录或二进制位置。其他平台暂保留工作目录的 `.cfip/`。
@@ -23,7 +23,7 @@ Linux 以 root 执行时默认安装到 `/usr/local/bin`，数据保存到 `/var
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.sh -o edgepick-install.sh
-sh edgepick-install.sh --version v0.1.0-rc.24 --start
+sh edgepick-install.sh --version v0.1.0-rc.25 --start
 edgepick --version
 ```
 
@@ -31,7 +31,7 @@ edgepick --version
 
 ```powershell
 Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.ps1 -OutFile edgepick-install.ps1
-./edgepick-install.ps1 -Version v0.1.0-rc.24 -Start
+./edgepick-install.ps1 -Version v0.1.0-rc.25 -Start
 edgepick.exe --version
 ```
 
@@ -78,7 +78,7 @@ edgepick start
 ./bin/edgepick update check
 ./bin/edgepick update sources
 ./bin/edgepick update test --source gh-proxy
-./bin/edgepick update install --version v0.1.0-rc.24 --source gh-proxy
+./bin/edgepick update install --version v0.1.0-rc.25 --source gh-proxy
 ./bin/edgepick stop
 ```
 
@@ -129,6 +129,8 @@ edgepick start
 “程序更新”提供版本列表、中文发行说明和“下载源”窗口，并显示当前版本、目标版本、运行平台及对应安装包。版本信息始终通过 GitHub 直连获取，加速源仅用于发行包及 SHA-256 校验文件的下载。网页记忆当前浏览器选择的版本和下载源；首次默认 GitHub 直连。支持单项与批量测速，先直连获取所选版本元数据，再对当前平台发行包发出 HEAD 请求测响应延迟，不下载文件；每个源连同版本解析最多 10000ms，最多三个并发。网页安装明确使用选定来源，不自动切换。旧配置中的下载源不再生效，更新通道和检测间隔保存在当前数据目录的 `config.json`。
 
 登录后自动检测新版本，页面可见期间默认每 24 小时检测一次，可在更新页改为 1、6、12、24、48 或 168 小时。发现新版时显示全局提醒和更新页入口，不自动安装或重启；隐藏页面、退出登录会停止前端检测，网络失败逐步退避。最近成功结果保存在当前浏览器，切页、刷新或暂时检测失败时仍显示上次结果和检测时间。缓存绑定访问地址、服务实例、运行版本、通道与版本选择，只供展示；安装前必须重新检查，检测失败、版本变化、结果过期或已有更新运行时禁止安装。
+
+rc.25 起，更新器的元数据、源响应头测试、校验文件和发行包请求统一使用 HTTP/1.1，避免部分对端的 HTTP/2 流重置；不影响优选或节点下载测速。旧版遇到 `stream error ... INTERNAL_ERROR` 时，应先选择可用加速源下载新版。源测试只检查响应头，不保证完整下载；HTTPS 证书、重定向白名单、SHA-256、二进制预检及原更新失败回滚规则均不放宽。
 
 “日志”页独立显示程序更新、优选任务和定时任务最近执行结果。程序更新保留最近 50 条，可查看时间、前后版本、错误原文与结果 JSON，重启和下一次更新后仍保留。已结束任务的失败和回滚说明只在当次操作用吐司提醒，重新进入页面不重复弹出；历史目标和进度不常驻业务页面。恢复未完成、连接故障、配置错误仍会提示。日志刷新不会覆盖设置表单草稿。
 

@@ -24,6 +24,21 @@ import (
 const Repository = "liyw0205/edgepick"
 const maxArchive = 128 << 20
 
+var releaseTransport = http1Transport(http.DefaultTransport.(*http.Transport))
+
+func http1Transport(base *http.Transport) *http.Transport {
+	transport := base.Clone()
+	// Sequential release requests do not need multiplexing; some peers reset HTTP/2 streams.
+	transport.Protocols = new(http.Protocols)
+	transport.Protocols.SetHTTP1(true)
+	transport.ForceAttemptHTTP2 = false
+	transport.TLSNextProto = nil
+	if transport.TLSClientConfig != nil {
+		transport.TLSClientConfig.NextProtos = []string{"http/1.1"}
+	}
+	return transport
+}
+
 type Asset struct {
 	Name string `json:"name"`
 	URL  string `json:"browser_download_url"`
@@ -99,9 +114,16 @@ func (s Source) requestMethod(ctx context.Context, method, raw string) (*http.Re
 		u, err := url.Parse(raw)
 		return option.Prefix != "" && err == nil && u.Scheme == "https" && u.User == nil && u.Host == mirror.Host
 	}
-	client := http.Client{Timeout: 3 * time.Minute}
+	client := http.Client{Timeout: 3 * time.Minute, Transport: releaseTransport}
 	if s.Client != nil {
 		client = *s.Client
+		if client.Transport == nil {
+			client.Transport = releaseTransport
+		} else if base, ok := client.Transport.(*http.Transport); ok {
+			transport := http1Transport(base)
+			client.Transport = transport
+			defer transport.CloseIdleConnections()
+		}
 	}
 	client.CheckRedirect = func(r *http.Request, via []*http.Request) error {
 		if len(via) >= 5 || !allowed(r.URL.String()) {
