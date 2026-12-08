@@ -31,12 +31,22 @@ elif [ -n "${EDGEPICK_BIN:-}" ]; then
 	binary=$EDGEPICK_BIN
 elif [ -x "$script_dir/../bin/edgepick" ]; then
 	binary=$script_dir/../bin/edgepick
+elif [ -x "$script_dir/bin/edgepick" ]; then
+	binary=$script_dir/bin/edgepick
+elif [ -f "$script_dir/edgepick" ] && [ -x "$script_dir/edgepick" ]; then
+	binary=$script_dir/edgepick
+elif [ -x "$PWD/bin/edgepick" ]; then
+	binary=$PWD/bin/edgepick
+elif [ -f "$PWD/edgepick" ] && [ -x "$PWD/edgepick" ]; then
+	binary=$PWD/edgepick
 elif command -v edgepick >/dev/null 2>&1; then
 	binary=$(command -v edgepick)
 elif [ -n "${PREFIX:-}" ] && [ -x "$PREFIX/bin/edgepick" ]; then
 	binary=$PREFIX/bin/edgepick
 elif [ -n "${HOME:-}" ] && [ -x "$HOME/.local/bin/edgepick" ]; then
 	binary=$HOME/.local/bin/edgepick
+elif [ -n "${HOME:-}" ] && [ -x "$HOME/bin/edgepick" ]; then
+	binary=$HOME/bin/edgepick
 elif [ -x /usr/local/bin/edgepick ]; then
 	binary=/usr/local/bin/edgepick
 else

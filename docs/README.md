@@ -2,7 +2,7 @@
 
 Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
-当前为 **v0.1.0-rc.22 候选版本**。发行包和校验文件由版本标签工作流打包发布，见 [发行版下载](https://github.com/liyw0205/edgepick/releases)。安装候选版需明确指定版本。
+当前为 **v0.1.0-rc.23 候选版本**。安装、更新、卸载的常用命令直接见 [项目 README](../README.md)，本文提供详细配置和运行说明。发行包和校验文件由版本标签工作流打包发布，见 [发行版下载](https://github.com/liyw0205/edgepick/releases)。安装候选版需明确指定版本。
 
 - Go 单文件程序，内嵌适配手机和电脑的网页管理界面，同时提供彩色终端菜单。
 - 默认端口 **19199**，可配置；Linux 数据按系统/用户环境保存，不跟随工作目录或二进制位置。其他平台暂保留工作目录的 `.cfip/`。
@@ -23,7 +23,7 @@ Linux 以 root 执行时默认安装到 `/usr/local/bin`，数据保存到 `/var
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.sh -o edgepick-install.sh
-sh edgepick-install.sh --version v0.1.0-rc.22 --start
+sh edgepick-install.sh --version v0.1.0-rc.23 --start
 edgepick --version
 ```
 
@@ -31,7 +31,7 @@ edgepick --version
 
 ```powershell
 Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.ps1 -OutFile edgepick-install.ps1
-./edgepick-install.ps1 -Version v0.1.0-rc.22 -Start
+./edgepick-install.ps1 -Version v0.1.0-rc.23 -Start
 edgepick.exe --version
 ```
 
@@ -78,7 +78,7 @@ edgepick start
 ./bin/edgepick update check
 ./bin/edgepick update sources
 ./bin/edgepick update test --source gh-proxy
-./bin/edgepick update install --version v0.1.0-rc.22 --source gh-proxy
+./bin/edgepick update install --version v0.1.0-rc.23 --source gh-proxy
 ./bin/edgepick stop
 ```
 
@@ -210,7 +210,7 @@ Android 普通 Termux 进程无法使用 sing-box 的接口监视器，测试配
 
 ## 更新与卸载
 
-更新脚本调用已安装程序的内置更新器，保留健康检查和失败回滚。新版通过已安装程序的 `data path` 获取环境默认目录，不要求从数据目录启动；自定义数据目录必须与服务一致。Linux/Termux 支持 sh/bash/dash/ash：
+更新脚本调用已安装程序的内置更新器，保留健康检查和失败回滚。新版通过已安装程序的 `data path` 获取环境默认目录；Linux 默认目录不依赖工作目录，Termux/macOS 默认仍为当前工作目录的 `.cfip/`，需要从原启动目录运行或显式传入原 `--data-dir PATH`。自定义数据目录必须与服务一致。Linux/macOS/Termux 支持 sh/bash/dash/ash：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/update.sh -o edgepick-update.sh
@@ -246,7 +246,7 @@ Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scrip
 
 要同时删除数据，显式加 `--purge-data`（别名 `--purge`）或 `-PurgeData`。脚本会要求确认，非交互运行还需加 `--yes` / `-Yes`。清理目标必须包含普通文件 `config.json`，不能是文件系统根目录、用户主目录、符号链接或与程序的 `bin` 目录重叠的路径；解压目录下的 `.cfip/` 可以清理。Linux 卸载先停止、禁用并移除本程序创建的 systemd 单元，再删除二进制，默认保留数据。服务身份不匹配、停止失败或存在无法连接的实例记录时卸载会中止，不删除二进制。
 
-更新/卸载脚本支持从解压目录、PATH 和系统默认安装目录查找程序；自定义位置可用 `--install-dir PREFIX` / `-InstallDir PREFIX` 指定，前缀不包含末尾的 `bin`。Windows 仅清理默认 EdgePick 专用目录的 PATH 项，不移除自定义共享目录；旧终端需重新打开。Linux/Termux 不修改 shell 启动文件。发行 ZIP 包含这些脚本，发行工作流也将它们作为独立附件发布，测试仍仅在本地执行。
+POSIX 更新/卸载脚本优先使用显式 `--install-dir PREFIX`，其次 `EDGEPICK_BIN`；自动查找依次为解压包的 `../bin/edgepick`、脚本同目录的 `bin/edgepick` / `edgepick`、当前目录的 `bin/edgepick` / `edgepick`、PATH、`$PREFIX/bin/edgepick`、`$HOME/.local/bin/edgepick`、旧版 `$HOME/bin/edgepick`、`/usr/local/bin/edgepick`。仅检查这些固定位置，不递归扫描或静默重装。自定义位置可用 `--install-dir PREFIX` / `-InstallDir PREFIX` 指定，前缀不包含末尾的 `bin`；多套安装需指定目标，数据目录也保持原路径。Windows 仅清理默认 EdgePick 专用目录的 PATH 项，不移除自定义共享目录；旧终端需重新打开。Linux/Termux 不修改 shell 启动文件。发行 ZIP 包含这些脚本，发行工作流也将它们作为独立附件发布，测试仍仅在本地执行。
 
 ## 从源码运行
 

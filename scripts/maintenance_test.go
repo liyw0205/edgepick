@@ -343,12 +343,20 @@ func TestPOSIXMaintenanceDiscovery(t *testing.T) {
 			continue
 		}
 		for _, script := range []string{"update", "uninstall"} {
-			for _, method := range []string{"bundle", "path", "termux-prefix", "user-prefix", "env"} {
+			for _, method := range []string{"bundle", "adjacent-bin", "adjacent-flat", "adjacent-directory", "workdir-bin", "workdir-flat", "workdir-directory", "home-bin", "path", "termux-prefix", "user-prefix", "env"} {
 				t.Run(shell.name+"/"+script+"/"+method, func(t *testing.T) {
 					tmp := t.TempDir()
 					binDir := filepath.Join(tmp, "app", "bin")
 					if method == "user-prefix" {
 						binDir = filepath.Join(tmp, "home", ".local", "bin")
+					} else if method == "home-bin" {
+						binDir = filepath.Join(tmp, "home", "bin")
+					} else if method == "workdir-bin" {
+						binDir = filepath.Join(tmp, "bin")
+					} else if method == "workdir-flat" {
+						binDir = tmp
+					} else if method == "adjacent-flat" {
+						binDir = filepath.Join(tmp, "app")
 					}
 					if err := os.MkdirAll(binDir, 0700); err != nil {
 						t.Fatal(err)
@@ -363,19 +371,30 @@ func TestPOSIXMaintenanceDiscovery(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					scriptDir := filepath.Join(tmp, "scripts")
+					scriptDir := filepath.Join(tmp, "downloads", "scripts")
 					if method == "bundle" {
 						scriptDir = filepath.Join(tmp, "app", "scripts")
+					} else if method == "adjacent-bin" || method == "adjacent-flat" {
+						scriptDir = filepath.Join(tmp, "app")
 					}
 					if err := os.MkdirAll(scriptDir, 0700); err != nil {
 						t.Fatal(err)
 					}
-					scriptFile := filepath.Join(scriptDir, script+".sh")
+					scriptFile := filepath.Join(scriptDir, "edgepick-"+script+".sh")
 					if err := os.WriteFile(scriptFile, content, 0700); err != nil {
 						t.Fatal(err)
 					}
+					if method == "adjacent-directory" || method == "workdir-directory" {
+						dir := scriptDir
+						if method == "workdir-directory" {
+							dir = tmp
+						}
+						if err := os.Mkdir(filepath.Join(dir, "edgepick"), 0700); err != nil {
+							t.Fatal(err)
+						}
+					}
 					path := os.Getenv("PATH")
-					if method == "path" {
+					if method == "path" || method == "adjacent-directory" || method == "workdir-directory" {
 						path = binDir + string(os.PathListSeparator) + path
 					} else {
 						var dirs []string
@@ -399,6 +418,73 @@ func TestPOSIXMaintenanceDiscovery(t *testing.T) {
 					}
 					if got, err := os.ReadFile(marker); err != nil || !strings.Contains(string(got), filepath.Join(tmp, ".cfip")) {
 						t.Fatalf("fixture was not called with the data directory: %v", err)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestPOSIXMaintenanceExplicitDiscoveryWins(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fixtures run on Unix")
+	}
+	for _, shell := range maintenanceShells {
+		if _, err := exec.LookPath(shell.path); err != nil {
+			continue
+		}
+		for _, script := range []string{"update", "uninstall"} {
+			for _, method := range []string{"explicit", "env", "invalid-explicit", "invalid-env"} {
+				t.Run(shell.name+"/"+script+"/"+method, func(t *testing.T) {
+					tmp := t.TempDir()
+					local := filepath.Join(tmp, "local", "bin", "edgepick")
+					selected := filepath.Join(tmp, "selected", "bin", "edgepick")
+					marker := filepath.Join(tmp, "called")
+					program := "#!/bin/sh\nprintf '%s\\n' \"$0\" > \"$EDGEPICK_DISCOVERY_MARKER\"\ncase \"$3\" in status|service) exit 1;; esac\nexit 0\n"
+					for _, binary := range []string{local, selected} {
+						if err := os.MkdirAll(filepath.Dir(binary), 0700); err != nil {
+							t.Fatal(err)
+						}
+						if err := os.WriteFile(binary, []byte(program), 0700); err != nil {
+							t.Fatal(err)
+						}
+					}
+					content, err := os.ReadFile(script + ".sh")
+					if err != nil {
+						t.Fatal(err)
+					}
+					scriptFile := filepath.Join(tmp, "local", "edgepick-"+script+".sh")
+					if err := os.WriteFile(scriptFile, content, 0700); err != nil {
+						t.Fatal(err)
+					}
+					args := append(append([]string{}, shell.args...), scriptFile)
+					wanted := selected
+					invalid := strings.HasPrefix(method, "invalid-")
+					if invalid {
+						wanted = filepath.Join(tmp, "missing", "bin", "edgepick")
+					}
+					envBinary := wanted
+					if method == "explicit" || method == "invalid-explicit" {
+						args = append(args, "--install-dir", filepath.Dir(filepath.Dir(wanted)))
+						envBinary = local
+					}
+					cmd := exec.Command(shell.path, args...)
+					cmd.Dir = tmp
+					cmd.Env = append(os.Environ(), "EDGEPICK_BIN="+envBinary, "EDGEPICK_DATA_DIR="+filepath.Join(tmp, "data"), "EDGEPICK_DISCOVERY_MARKER="+marker)
+					output, runErr := cmd.CombinedOutput()
+					if (runErr != nil) != invalid {
+						t.Fatalf("discovery result: %v\n%s", runErr, output)
+					}
+					called, readErr := os.ReadFile(marker)
+					if invalid {
+						if !os.IsNotExist(readErr) {
+							t.Fatalf("invalid override silently used another installation: %s %v", called, readErr)
+						}
+					} else if readErr != nil || strings.TrimSpace(string(called)) != wanted {
+						t.Fatalf("wrong installation selected: %s %v", called, readErr)
+					}
+					if _, err := os.Stat(local); err != nil {
+						t.Fatalf("unrelated local installation changed: %v", err)
 					}
 				})
 			}
@@ -437,7 +523,7 @@ func TestPOSIXUninstallerStopsRealService(t *testing.T) {
 	}
 	port := fmt.Sprint(listener.Addr().(*net.TCPAddr).Port)
 	_ = listener.Close()
-	for _, command := range [][]string{{"config", "set", "server.bind", "127.0.0.1"}, {"config", "set", "server.port", port}, {"start"}} {
+	for _, command := range [][]string{{"config", "set", "server.port", port}, {"config", "set", "server.bind", "127.0.0.1"}, {"start"}} {
 		cmd := exec.Command(binary, append([]string{"--data-dir", dataDir}, command...)...)
 		if output, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("start fixture: %v\n%s", err, output)

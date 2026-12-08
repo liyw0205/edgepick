@@ -93,7 +93,7 @@ func run(target, output, check string) error {
 	if err = cmd.Run(); err != nil {
 		return err
 	}
-	files := map[string]string{"VERSION": "VERSION", "README.md": "docs/README.md", "LICENSE": "LICENSE", "THIRD_PARTY_NOTICES.md": "docs/THIRD_PARTY_NOTICES.md", "config.example.json": "config.example.json"}
+	files := map[string]string{"VERSION": "VERSION", "README.md": "README.md", "LICENSE": "LICENSE", "THIRD_PARTY_NOTICES.md": "docs/THIRD_PARTY_NOTICES.md", "config.example.json": "config.example.json"}
 	ext := "sh"
 	if goos == "windows" {
 		ext = "ps1"
