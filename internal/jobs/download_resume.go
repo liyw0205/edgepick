@@ -90,6 +90,7 @@ func (m *Manager) saveDownloadCheckpoint(id string, snapshot model.Snapshot, pro
 	for i := range m.jobs {
 		if m.jobs[i].ID == id {
 			until := probedAt.Add(downloadCheckpointAge)
+			m.jobs[i].Stage = "download"
 			m.jobs[i].DownloadResumeUntil = &until
 			return m.persist()
 		}

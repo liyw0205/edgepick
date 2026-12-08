@@ -73,13 +73,14 @@ function addPort(){const port=Number(custom.value);if(!Number.isInteger(port)||p
     <p v-if="jobs.length===0" class="empty">暂无优选任务</p>
     <article v-for="job in jobs.slice(0,10)" :key="job.id" class="job-row">
       <div><strong>{{job.profileId==='official'?'官方':'中转'}} · {{jobState(job.state)}}</strong><small>{{new Date(job.startedAt).toLocaleString()}}</small></div>
-      <div v-if="job.stage==='download'"><span>下载 · {{job.download?.items?.length||0}} / {{job.download?.selected||0}}</span><small>通过 {{job.download?.passed||0}} · 失败 {{job.download?.failed||0}}</small></div>
+      <div v-if="job.stage==='download'&&job.download"><span>下载 · {{job.download.items?.length||0}} / {{job.download.selected}}</span><small>通过 {{job.download.passed}} · 失败 {{job.download.failed}}</small></div>
+      <div v-else-if="job.stage==='download'"><span>下载 · {{job.downloadResumeUntil?'检查点已保存':'准备中'}}</span><small>延迟通过 {{job.progress.passed}}</small></div>
       <div v-else><span>{{job.stage}} · {{job.progress.done}} / {{job.progress.total}}</span><small>通过 {{job.progress.passed}} · 失败 {{job.progress.failed}}</small></div>
       <p v-if="job.error" class="log-error">{{job.error}}</p>
       <PublicationResult :job="job" @updated="emit('updated',$event)"/>
       <p v-for="warning in job.warnings" :key="warning" class="muted">{{warning}}</p>
       <progress v-if="job.state==='running'&&job.stage==='download'&&job.download?.selected" :value="job.download.items?.length||0" :max="job.download.selected" aria-label="下载测速进度"></progress>
-      <progress v-else-if="job.state==='running'&&job.progress.total" :value="job.progress.done" :max="job.progress.total" aria-label="延迟测试进度"></progress>
+      <progress v-else-if="job.state==='running'&&job.stage!=='download'&&job.progress.total" :value="job.progress.done" :max="job.progress.total" aria-label="延迟测试进度"></progress>
     </article>
   </section>
 </template>

@@ -84,6 +84,8 @@ func Open(s *store.Store) (*Manager, error) {
 			if _, err := m.loadDownloadCheckpoint(m.jobs[i].ID, m.jobs[i].ProfileID); err != nil || m.jobs[i].ResultsSaved {
 				m.jobs[i].DownloadResumeUntil = nil
 				_ = s.Remove(downloadCheckpointPath(m.jobs[i].ID))
+			} else if m.jobs[i].State == "interrupted" {
+				m.jobs[i].Stage = "download"
 			}
 		}
 	}

@@ -2,7 +2,7 @@
 
 Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
-当前版本：**v0.1.0-rc.20 候选版**。
+当前版本：**v0.1.0-rc.21 候选版**。
 
 - Go 单文件程序，提供手机与电脑网页管理界面和彩色终端菜单。
 - 默认监听端口 **19199**；Linux root 数据目录为 `/var/lib/edgepick`，普通用户为 `~/.local/share/edgepick`（支持 `XDG_DATA_HOME`）。其他平台暂保留工作目录的 `.cfip/`。

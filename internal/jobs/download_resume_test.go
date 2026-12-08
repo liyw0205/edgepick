@@ -100,7 +100,7 @@ func TestDownloadResumeAfterRestartSkipsCachedSourceAndProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 	persisted[len(persisted)-1].State = "running"
-	persisted[len(persisted)-1].Stage = "download"
+	persisted[len(persisted)-1].Stage = "probe"
 	if err := s.WriteJSON("state/jobs.json", persisted); err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestDownloadResumeAfterRestartSkipsCachedSourceAndProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 	interrupted, _ := m.Get(failed.ID)
-	if interrupted.State != "interrupted" || interrupted.DownloadResumeUntil == nil {
+	if interrupted.State != "interrupted" || interrupted.Stage != "download" || interrupted.DownloadResumeUntil == nil {
 		t.Fatalf("lost restart checkpoint: %+v", interrupted)
 	}
 	m.Probe = func(context.Context, model.Candidate, config.Optimization) (model.Result, error) {

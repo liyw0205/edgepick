@@ -109,6 +109,8 @@ test('real backend: failed download survives process restart and resumes without
     await expect(page.locator('.page-heading h1')).toHaveText('优选任务')
     const latest=page.locator('.job-row').first()
     await expect(latest).toContainText('已中断')
+    await expect(latest).toContainText('下载 · 检查点已保存')
+    expect((await(await page.request.get(url+'/api/jobs')).json()).items[0].stage).toBe('download')
     await latest.getByRole('button',{name:'从下载阶段继续'}).click()
     const dialog=page.getByRole('dialog',{name:'重试下载测速',exact:true})
     await dialog.getByLabel('测速文件 URL').fill('https://example.com/__down')
