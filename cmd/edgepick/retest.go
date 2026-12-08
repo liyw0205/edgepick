@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/liyw0205/edgepick/internal/model"
 	"github.com/liyw0205/edgepick/internal/service"
@@ -85,14 +86,48 @@ func qualityMenu(dir string, reader *bufio.Reader) error {
 
 func downloadMenu(dir string, reader *bufio.Reader) error {
 	fmt.Println("下载测试默认关闭，限量测试后仍按延迟排序。")
-	fmt.Print("字段 (enabled/url/maxCandidates/workers/timeoutMs/maxMiB/totalMiB/totalTimeoutSeconds/minMiBps): ")
+	fmt.Print("字段 (enabled/url/builtinSizeMB/maxCandidates/workers/timeoutMs/maxMiB/totalMiB/totalTimeoutSeconds/minMiBps): ")
 	field, _ := reader.ReadString('\n')
 	field = strings.TrimSpace(field)
-	valid := map[string]bool{"enabled": true, "url": true, "maxCandidates": true, "workers": true, "timeoutMs": true, "maxMiB": true, "totalMiB": true, "totalTimeoutSeconds": true, "minMiBps": true}
+	valid := map[string]bool{"enabled": true, "url": true, "builtinSizeMB": true, "maxCandidates": true, "workers": true, "timeoutMs": true, "maxMiB": true, "totalMiB": true, "totalTimeoutSeconds": true, "minMiBps": true}
 	if !valid[field] {
 		return errors.New("invalid download setting")
 	}
-	fmt.Print("新值 (enabled 使用 true/false，容量 MiB，吞吐量 MiB/s): ")
+	fmt.Print("新值 (enabled 使用 true/false，builtinSizeMB 为 1/5/10/20/50/100，容量 MiB，吞吐量 MiB/s): ")
 	value, _ := reader.ReadString('\n')
 	return configCommand(dir, []string{"set", "optimization.download." + field, strings.TrimSpace(value)})
+}
+
+func resumeDownloadMenu(dir string, reader *bufio.Reader) error {
+	fmt.Print("模式 (official/relay，默认 official): ")
+	profile, _ := reader.ReadString('\n')
+	profile = strings.TrimSpace(profile)
+	if profile == "" {
+		profile = "official"
+	}
+	client, err := service.Start(dir)
+	if err != nil {
+		return err
+	}
+	data, err := client.Request("GET", "/api/jobs", nil)
+	if err != nil {
+		return err
+	}
+	var list struct {
+		Items []struct {
+			ID, ProfileID, State string
+			DownloadResumeUntil  *time.Time
+		}
+	}
+	if err := json.Unmarshal(data, &list); err != nil {
+		return err
+	}
+	for _, job := range list.Items {
+		if job.ProfileID == profile && job.DownloadResumeUntil != nil && job.DownloadResumeUntil.After(time.Now()) && job.State != "running" {
+			fmt.Printf("%s  %s\n", job.ID, job.State)
+		}
+	}
+	fmt.Print("原任务 ID: ")
+	id, _ := reader.ReadString('\n')
+	return operation(dir, []string{"resume-download", "--profile", profile, "--run", strings.TrimSpace(id)})
 }

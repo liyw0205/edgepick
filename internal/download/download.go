@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -70,11 +71,15 @@ func (t Tester) Run(ctx context.Context, results []model.Result, settings config
 		return nil, nil, err
 	}
 	o := settings.Effective()
+	builtin := settings.UsesBuiltin()
 	start := time.Now()
 	stageCtx, cancel := context.WithTimeout(ctx, time.Duration(o.TotalTimeoutSeconds)*time.Second)
 	defer cancel()
 	limits := &budget{remaining: int64(o.TotalMiB) * mib, changed: make(chan struct{})}
-	report := &model.DownloadReport{Eligible: len(results), Selected: min(len(results), o.MaxCandidates), NotTested: len(results), Items: []model.DownloadItem{}}
+	report := &model.DownloadReport{Stage: "preflight", Builtin: builtin, Eligible: len(results), Selected: min(len(results), o.MaxCandidates), NotTested: len(results), Items: []model.DownloadItem{}, Preflight: model.DownloadMeasurement{State: "running"}}
+	if builtin {
+		report.FileSizeMB = o.BuiltinSizeMB
+	}
 	emit := func() {
 		limits.mu.Lock()
 		report.Bytes = limits.used
@@ -85,29 +90,37 @@ func (t Tester) Run(ctx context.Context, results []model.Result, settings config
 		}
 	}
 	if len(results) == 0 {
+		report.Stage = "done"
 		emit()
 		return nil, report, nil
 	}
-	report.Preflight = t.measure(stageCtx, nil, o, limits, 1024)
+	emit()
+	report.Preflight = t.measure(stageCtx, nil, o, limits, 1024, builtin)
 	if report.Preflight.State != "passed" {
 		// The source's DNS route can fail while a fixed candidate address works.
 		if ctx.Err() != nil {
 			report.StopReason = "cancelled"
+			report.Stage = "done"
 			emit()
 			return nil, report, ctx.Err()
 		}
 		if report.Preflight.Category == "rate_limited" {
 			report.StopReason = "rate_limited"
+			report.Stage = "done"
 			emit()
 			return nil, report, nil
 		}
 		if stageCtx.Err() != nil {
 			report.StopReason = "time_budget"
+			report.Stage = "done"
 			emit()
 			return nil, report, nil
 		}
 	}
+	report.Stage = "candidates"
 	emit()
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
 	type measured struct {
 		index       int
 		result      model.Result
@@ -122,7 +135,7 @@ func (t Tester) Run(ctx context.Context, results []model.Result, settings config
 			defer wg.Done()
 			for index := range queue {
 				r := results[index]
-				m := t.measure(stageCtx, &r.Candidate, o, limits, int64(o.MaxMiB)*mib)
+				m := t.measure(stageCtx, &r.Candidate, o, limits, int64(o.MaxMiB)*mib, builtin)
 				done <- measured{index, r, m}
 			}
 		}()
@@ -131,6 +144,12 @@ func (t Tester) Run(ctx context.Context, results []model.Result, settings config
 	passed := map[int]model.Result{}
 	stop := ""
 	record := func(index int, result model.Result, m model.DownloadMeasurement) {
+		for i, key := range report.Active {
+			if key == result.Key() {
+				report.Active = append(report.Active[:i], report.Active[i+1:]...)
+				break
+			}
+		}
 		if m.State == "cancelled" && ctx.Err() == nil {
 			m.State = "budget_exhausted"
 			m.Category = ""
@@ -164,8 +183,12 @@ func (t Tester) Run(ctx context.Context, results []model.Result, settings config
 		}
 		select {
 		case enqueue <- next:
+			report.Active = append(report.Active, results[next].Key())
 			next++
 			active++
+			emit()
+		case <-ticker.C:
+			emit()
 		case item := <-done:
 			active--
 			record(item.index, item.result, item.measurement)
@@ -216,6 +239,7 @@ func (t Tester) Run(ctx context.Context, results []model.Result, settings config
 		stop = "candidate_limit"
 	}
 	report.StopReason = stop
+	report.Stage = "done"
 	sort.Slice(report.Items, func(i, j int) bool { return report.Items[i].Endpoint < report.Items[j].Endpoint })
 	out := make([]model.Result, 0, len(passed))
 	for i := 0; i < report.Selected; i++ {
@@ -230,7 +254,27 @@ func (t Tester) Run(ctx context.Context, results []model.Result, settings config
 	return out, report, nil
 }
 
-func (t Tester) measure(ctx context.Context, candidate *model.Candidate, o config.DownloadOptions, limits *budget, capBytes int64) (m model.DownloadMeasurement) {
+func (t Tester) measure(ctx context.Context, candidate *model.Candidate, o config.DownloadOptions, limits *budget, capBytes int64, builtin bool) model.DownloadMeasurement {
+	requestCtx, cancel := context.WithTimeout(ctx, time.Duration(o.TimeoutMs)*time.Millisecond)
+	defer cancel()
+	if builtin && candidate == nil {
+		o.URL = "https://speed.cloudflare.com/__down?bytes=1024"
+	}
+	m := t.measureURL(requestCtx, ctx, candidate, o, limits, capBytes, !builtin)
+	if builtin && candidate != nil {
+		m.FileSizeMB = o.BuiltinSizeMB
+		// Retry a rejected built-in file, not rate limits, TLS errors or slow endpoints.
+		if o.BuiltinSizeMB != 1 && m.Category == "http_status" && (m.HTTPStatus == 403 || m.HTTPStatus == 404 || m.HTTPStatus >= 500) && requestCtx.Err() == nil {
+			status := m.HTTPStatus
+			o.URL = config.BuiltinDownloadURL(1)
+			m = t.measureURL(requestCtx, ctx, candidate, o, limits, capBytes, false)
+			m.FileSizeMB, m.FallbackHTTPStatus = 1, status
+		}
+	}
+	return m
+}
+
+func (t Tester) measureURL(requestCtx, ctx context.Context, candidate *model.Candidate, o config.DownloadOptions, limits *budget, capBytes int64, useRange bool) (m model.DownloadMeasurement) {
 	m.State = "not_tested"
 	if ctx.Err() != nil {
 		m.State = "cancelled"
@@ -265,8 +309,6 @@ func (t Tester) measure(ctx context.Context, candidate *model.Candidate, o confi
 	}}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	requestCtx, cancel := context.WithTimeout(ctx, time.Duration(o.TimeoutMs)*time.Millisecond)
-	defer cancel()
 	req, err := http.NewRequestWithContext(requestCtx, "GET", u.String(), nil)
 	if err != nil {
 		m.State = "failed"
@@ -275,7 +317,7 @@ func (t Tester) measure(ctx context.Context, candidate *model.Candidate, o confi
 	}
 	req.Header.Set("Accept-Encoding", "identity")
 	req.Header.Set("User-Agent", "EdgePick/1")
-	if candidate == nil {
+	if candidate == nil && useRange {
 		req.Header.Set("Range", "bytes=0-1023")
 	}
 	resp, err := client.Do(req)
@@ -302,6 +344,10 @@ func (t Tester) measure(ctx context.Context, candidate *model.Candidate, o confi
 	if encoding := resp.Header.Get("Content-Encoding"); encoding != "" && encoding != "identity" {
 		m.State = "failed"
 		m.Category = "compressed_response"
+		return
+	}
+	if strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") {
+		m.State, m.Category = "failed", "html_response"
 		return
 	}
 	buffer := make([]byte, 32<<10)

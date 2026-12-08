@@ -116,7 +116,7 @@ func run(args []string) error {
 		return serviceCommand(dir, rest[1:])
 	case "update":
 		return updateCommand(dir, rest[1:])
-	case "optimize", "retest", "results", "subscriptions", "schedule":
+	case "optimize", "retest", "resume-download", "results", "subscriptions", "schedule":
 		return operation(dir, rest)
 	case "help", "--help", "-h":
 		help()
@@ -186,6 +186,7 @@ func run(args []string) error {
 func help() {
 	fmt.Println("维护: edgepick maintenance preview|apply --yes|health --profile official|status|cancel")
 	fmt.Println("历史复测: edgepick retest --profile relay --run ID --endpoints https://192.0.2.1:443,https://[2001:db8::1]:443\n结果筛选: results --run ID --family ipv4 --scheme https --port 443 --region HKG --metric tcpMeanMs --max-latency 100")
+	fmt.Println("下载续测: edgepick resume-download --profile official --run TASK_ID")
 	fmt.Println("配置备份: edgepick backup list|create|upload|download|restore|delete\n  create --output PATH  创建并下载 ZIP\n  upload PATH           上传 ZIP；--restore --yes 可同时恢复\n  download ID --output PATH\n  restore|delete ID --yes")
 	fmt.Println("EdgePick " + version + "\n\nUsage: edgepick [--data-dir PATH] [--no-color] <command>\n\n  serve                 前台运行\n  start|stop|restart     后台服务管理\n  status                服务状态\n  data path|migrate     默认数据目录 / 迁移旧数据 --from PATH\n  service               Linux systemd available|status|install|enable|disable|remove\n  optimize              优选；--profile official|relay --publish --json\n  results               导出；--profile official|relay --format txt|csv|json\n  subscriptions         generate|urls ID；--base-url http://IP:19199\n  schedule              list|add|run|enable|disable|remove\n  update                check|install|status；--version TAG\n  config show|example   查看脱敏配置 / 默认模板\n  config set KEY VALUE  修改配置；VALUE 为 - 时读取标准输入\n  auth reset            重置管理 Token\n  version               版本信息\n\n无参数且有终端时进入中文菜单。默认端口 19199。Linux root 数据目录 /var/lib/edgepick，普通用户 $XDG_DATA_HOME/edgepick 或 ~/.local/share/edgepick；其他平台暂保留 $PWD/.cfip。")
 }
@@ -264,6 +265,7 @@ func menu(dir string, noColor bool) error {
 		fmt.Println("\n" + title + "\n1 启动服务   2 服务状态   3 停止服务\n4 查看配置   5 修改 HOST / UUID / WS / 端口\n6 重置管理 Token\n7 优选 IP    8 查看结果   9 生成订阅\n10 订阅链接  11 计划任务  12 更新程序\n13 优选保留设置  14 Linux 开机自启\n15 备份管理\n0 退出菜单")
 		fmt.Println("16 地区与延迟筛选  17 历史端点复测  18 下载测试设置")
 		fmt.Println("19 数据保留与健康检查")
+		fmt.Println("20 从下载阶段继续")
 		fmt.Print("> ")
 		line, err := reader.ReadString('\n')
 		if err != nil {
@@ -272,6 +274,8 @@ func menu(dir string, noColor bool) error {
 		choice := strings.TrimSpace(line)
 		var actionErr error
 		switch choice {
+		case "20":
+			actionErr = resumeDownloadMenu(dir, reader)
 		case "19":
 			actionErr = maintenanceMenu(dir, reader)
 		case "0":

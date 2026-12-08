@@ -4,6 +4,7 @@ import { ChevronDown, Globe, Play, Save, SlidersHorizontal, Square } from '@luci
 import { api } from '../api'
 import { notify, reportError } from '../feedback'
 import { jobState } from '../jobState'
+import { fillDownloadDefaults } from '../downloadSettings'
 import PublicationResult from './PublicationResult.vue'
 import DownloadSettings from './DownloadSettings.vue'
 
@@ -13,7 +14,7 @@ const busy=ref(false)
 const profile=ref(props.config.optimization.activeProfile)
 const current=computed(()=>props.config.profiles[profile.value])
 const regions=ref<string[]>([])
-watch(()=>props.config.optimization,value=>{const defaults:Record<string,any>={enabled:false,url:'',maxCandidates:20,workers:1,timeoutMs:3000,maxMiB:16,totalMiB:256,totalTimeoutSeconds:60,minMiBps:0};value.download??={};for(const [key,fallback] of Object.entries(defaults))if(value.download[key]==null||(typeof fallback==='number'&&value.download[key]===0))value.download[key]=fallback},{immediate:true})
+watch(()=>props.config.optimization,value=>{value.download=fillDownloadDefaults(value.download??{})},{immediate:true})
 watch(current, value=>{value.includeRegions??=[];value.excludeRegions??=[];value.maxLatencyMs??=0},{immediate:true})
 async function loadRegions(event:Event){if((event.target as HTMLDetailsElement).open&&!regions.value.length){try{regions.value=(await api('regions')).items}catch(e){reportError(e)}}}
 const running=computed(()=>props.jobs.find(j=>j.state==='running'))
@@ -67,5 +68,18 @@ function addPort(){const port=Number(custom.value);if(!Number.isInteger(port)||p
       <div class="form-actions row"><button type="button" @click="execute(false)"><Save :size="17"/>保存配置</button><button class="primary" type="submit"><Play :size="17"/>开始优选</button></div>
     </fieldset>
   </form>
-  <section class="section"><div class="section-title"><h2>优选任务</h2><button v-if="running" class="danger" @click="cancel"><Square :size="16"/>取消任务</button></div><p v-if="jobs.length===0" class="empty">暂无优选任务</p><article v-for="job in jobs.slice(0,10)" :key="job.id" class="job-row"><div><strong>{{job.profileId==='official'?'官方':'中转'}} · {{jobState(job.state)}}</strong><small>{{new Date(job.startedAt).toLocaleString()}}</small></div><div><span>{{job.stage}} · {{job.progress.done}} / {{job.progress.total}}</span><small>通过 {{job.progress.passed}} · 失败 {{job.progress.failed}}</small></div><p v-if="job.error" class="log-error">{{job.error}}</p><PublicationResult :job="job"/><p v-for="warning in job.warnings" :key="warning" class="muted">{{warning}}</p><progress v-if="job.state==='running'&&job.progress.total" :value="job.progress.done" :max="job.progress.total"></progress></article></section>
+  <section class="section">
+    <div class="section-title"><h2>优选任务</h2><button v-if="running" class="danger" @click="cancel"><Square :size="16"/>取消任务</button></div>
+    <p v-if="jobs.length===0" class="empty">暂无优选任务</p>
+    <article v-for="job in jobs.slice(0,10)" :key="job.id" class="job-row">
+      <div><strong>{{job.profileId==='official'?'官方':'中转'}} · {{jobState(job.state)}}</strong><small>{{new Date(job.startedAt).toLocaleString()}}</small></div>
+      <div v-if="job.stage==='download'"><span>下载 · {{job.download?.items?.length||0}} / {{job.download?.selected||0}}</span><small>通过 {{job.download?.passed||0}} · 失败 {{job.download?.failed||0}}</small></div>
+      <div v-else><span>{{job.stage}} · {{job.progress.done}} / {{job.progress.total}}</span><small>通过 {{job.progress.passed}} · 失败 {{job.progress.failed}}</small></div>
+      <p v-if="job.error" class="log-error">{{job.error}}</p>
+      <PublicationResult :job="job" @updated="emit('updated',$event)"/>
+      <p v-for="warning in job.warnings" :key="warning" class="muted">{{warning}}</p>
+      <progress v-if="job.state==='running'&&job.stage==='download'&&job.download?.selected" :value="job.download.items?.length||0" :max="job.download.selected" aria-label="下载测速进度"></progress>
+      <progress v-else-if="job.state==='running'&&job.progress.total" :value="job.progress.done" :max="job.progress.total" aria-label="延迟测试进度"></progress>
+    </article>
+  </section>
 </template>

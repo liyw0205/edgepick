@@ -153,7 +153,7 @@ onMounted(()=>{restorePage();window.addEventListener('popstate',restorePage);ini
         <Backups v-if="page==='backups'&&config" :config="config" @restored="restored"/>
         <Storage v-if="page==='storage'"/>
         <Update v-if="page==='update'&&config" :config="config" :current-version="status.version" :current-instance-id="status.instanceId" :checks="checks" @updated="config=$event"/>
-        <Logs v-if="page==='logs'" :jobs="jobs"/>
+        <Logs v-if="page==='logs'" :jobs="jobs" @updated="config=$event"/>
         <form v-if="page==='settings'&&config" @submit.prevent="saveConfig">
           <section class="section"><h2>edgetunnel</h2><div class="form-grid"><label>HOST<input v-model="config.edgetunnel.host" placeholder="worker.example.com" spellcheck="false"/></label><label>UUID<span class="input-action"><input v-model="uuid" type="password" :placeholder="config.uuidConfigured?'已配置，留空保留':'尚未配置'" autocomplete="new-password"/><KeyRound :size="18"/></span></label><label>WebSocket 路径<input v-model="config.edgetunnel.wsPath" spellcheck="false"/></label></div><label class="check"><input v-model="clearUUID" type="checkbox"/>清除已保存的 UUID</label>
             <details><summary>高级 TLS 设置</summary><label>服务器名称 (SNI)<input v-model="config.edgetunnel.serverName" :placeholder="config.edgetunnel.host || '默认使用 HOST'" spellcheck="false"/></label></details>

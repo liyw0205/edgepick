@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -14,18 +15,22 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/liyw0205/edgepick/internal/app"
+	"github.com/liyw0205/edgepick/internal/config"
+	"github.com/liyw0205/edgepick/internal/model"
 	"github.com/liyw0205/edgepick/internal/probe"
 	"github.com/liyw0205/edgepick/internal/server"
 	"github.com/liyw0205/edgepick/internal/updater"
 	"github.com/liyw0205/edgepick/web"
 )
 
-type fixtureTransport struct{}
+type fixtureTransport struct{ calls *atomic.Int32 }
 
-func (fixtureTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+func (f fixtureTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	f.calls.Add(1)
 	var body string
 	switch r.URL.String() {
 	case "https://www.cloudflare.com/ips-v4":
@@ -46,15 +51,34 @@ func main() {
 	}
 }
 func run() error {
-	dir, err := os.MkdirTemp("", "edgepick-e2e-")
-	if err != nil {
+	flags := flag.NewFlagSet("e2e-server", flag.ContinueOnError)
+	dataDir := flags.String("data-dir", "", "persistent fixture data directory")
+	if err := flags.Parse(os.Args[1:]); err != nil {
 		return err
 	}
-	defer os.RemoveAll(dir)
+	dir := *dataDir
+	if dir == "" {
+		var err error
+		dir, err = os.MkdirTemp("", "edgepick-e2e-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+	}
+	var sourceCalls, probeCalls, downloadCalls atomic.Int32
 	endpoint := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/__down" {
+			downloadCalls.Add(1)
 			if r.Header.Get("Range") != "" {
 				w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+				return
+			}
+			if r.URL.Query().Get("mode") == "fail" {
+				w.WriteHeader(503)
+				return
+			}
+			if r.URL.Query().Get("mode") == "slow" {
+				<-r.Context().Done()
 				return
 			}
 			w.Header().Set("Content-Type", "application/octet-stream")
@@ -81,14 +105,17 @@ func run() error {
 		return err
 	}
 	defer a.Close()
-	a.Jobs.Fetcher.Client = &http.Client{Transport: fixtureTransport{}, Timeout: time.Second}
+	a.Jobs.Fetcher.Client = &http.Client{Transport: fixtureTransport{calls: &sourceCalls}, Timeout: time.Second}
 	a.Jobs.Families = func() (bool, bool) { return true, true }
 	pool := x509.NewCertPool()
 	pool.AddCert(endpoint.Certificate())
 	p := probe.Prober{RootCAs: pool, TraceHost: "example.com", DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "tcp", endpoint.Listener.Addr().String())
 	}}
-	a.Jobs.Probe = p.Probe
+	a.Jobs.Probe = func(ctx context.Context, candidate model.Candidate, options config.Optimization) (model.Result, error) {
+		probeCalls.Add(1)
+		return p.Probe(ctx, candidate, options)
+	}
 	a.Jobs.Downloader.RootCAs = pool
 	a.Jobs.Downloader.DialContext = p.DialContext
 	a.Subscriptions.Verify = p.VerifyWS
@@ -106,7 +133,14 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	h := &http.Server{Handler: server.New(a, web.Assets()), ReadHeaderTimeout: 5 * time.Second}
+	appHandler := server.New(a, web.Assets())
+	h := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/__fixture/counters" {
+			_ = json.NewEncoder(w).Encode(map[string]int32{"sources": sourceCalls.Load(), "probes": probeCalls.Load(), "downloads": downloadCalls.Load()})
+			return
+		}
+		appHandler.ServeHTTP(w, r)
+	}), ReadHeaderTimeout: 5 * time.Second}
 	_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"url": "http://" + listener.Addr().String()})
 	done := make(chan error, 1)
 	go func() { done <- h.Serve(listener) }()

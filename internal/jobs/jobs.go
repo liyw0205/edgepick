@@ -27,6 +27,8 @@ var ErrBusy = errors.New("another optimization is running")
 type Job struct {
 	ID                   string                `json:"id"`
 	OriginRunID          string                `json:"originRunId,omitempty"`
+	ResumedFromJobID     string                `json:"resumedFromJobId,omitempty"`
+	DownloadResumeUntil  *time.Time            `json:"downloadResumeUntil,omitempty"`
 	ProfileID            string                `json:"profileId"`
 	State                string                `json:"state"`
 	Stage                string                `json:"stage"`
@@ -78,6 +80,12 @@ func Open(s *store.Store) (*Manager, error) {
 				m.jobs[i].Publication.interrupt()
 			}
 		}
+		if m.jobs[i].DownloadResumeUntil != nil {
+			if _, err := m.loadDownloadCheckpoint(m.jobs[i].ID, m.jobs[i].ProfileID); err != nil || m.jobs[i].ResultsSaved {
+				m.jobs[i].DownloadResumeUntil = nil
+				_ = s.Remove(downloadCheckpointPath(m.jobs[i].ID))
+			}
+		}
 	}
 	if err := m.persist(); err != nil {
 		return nil, err
@@ -86,6 +94,10 @@ func Open(s *store.Store) (*Manager, error) {
 }
 func (m *Manager) persist() error { return m.store.WriteJSON("state/jobs.json", m.jobs) }
 func clone(j Job) Job {
+	if j.DownloadResumeUntil != nil {
+		until := *j.DownloadResumeUntil
+		j.DownloadResumeUntil = &until
+	}
 	j.Download = j.Download.Clone()
 	j.Warnings = append([]string{}, j.Warnings...)
 	j.SourceReports = model.CloneSourceReports(j.SourceReports)
@@ -160,7 +172,7 @@ func (m *Manager) Start(c config.Config, profile string, publish ...bool) (Job, 
 	return m.StartKey(c, profile, p, "")
 }
 func (m *Manager) StartKey(c config.Config, profile string, publish bool, key string) (Job, error) {
-	return m.start(c, profile, publish, key, "", nil)
+	return m.start(c, profile, publish, key, "", nil, "")
 }
 
 // StartRetest uses only endpoints from an immutable saved snapshot.
@@ -168,10 +180,10 @@ func (m *Manager) StartRetest(c config.Config, profile, runID string, endpoints 
 	if runID == "" || len(endpoints) == 0 || len(endpoints) > 1000 {
 		return Job{}, errors.New("retest requires a saved run and between 1 and 1000 endpoints")
 	}
-	return m.start(c, profile, publish, "", runID, endpoints)
+	return m.start(c, profile, publish, "", runID, endpoints, "")
 }
 
-func (m *Manager) start(c config.Config, profile string, publish bool, key, origin string, endpoints []string) (Job, error) {
+func (m *Manager) start(c config.Config, profile string, publish bool, key, origin string, endpoints []string, resumeID string) (Job, error) {
 	release, err := m.Maintenance.Work()
 	if err != nil {
 		return Job{}, err
@@ -203,6 +215,35 @@ func (m *Manager) start(c config.Config, profile string, publish bool, key, orig
 	if _, ok := c.Profiles[profile]; !ok {
 		return Job{}, errors.New("unknown profile")
 	}
+	var checkpoint *downloadCheckpoint
+	if resumeID != "" {
+		found := false
+		for _, previous := range m.jobs {
+			if previous.ID == resumeID && previous.ProfileID == profile && previous.DownloadResumeUntil != nil && !previous.ResultsSaved && previous.State != "running" && previous.State != "queued" {
+				found = true
+			}
+		}
+		if !found {
+			return Job{}, errors.New("task has no resumable download checkpoint")
+		}
+		checkpoint, err = m.loadDownloadCheckpoint(resumeID, profile)
+		if err != nil {
+			return Job{}, err
+		}
+		if !c.Optimization.Download.Enabled {
+			return Job{}, errors.New("enable download testing before resuming")
+		}
+		if err := c.Optimization.Download.Validate(); err != nil {
+			return Job{}, err
+		}
+		c = c.Clone()
+		downloadOptions, activeProfile := c.Optimization.Download, c.Optimization.ActiveProfile
+		verifyWS := c.Optimization.VerifyWSBeforePublish
+		c.Optimization = checkpoint.Snapshot.Parameters.Optimization
+		c.Optimization.Download, c.Optimization.ActiveProfile = downloadOptions, activeProfile
+		c.Optimization.VerifyWSBeforePublish = verifyWS
+		c.Profiles[profile] = checkpoint.Snapshot.Parameters.Profile
+	}
 	var candidates []model.Candidate
 	if origin != "" {
 		var err error
@@ -217,6 +258,14 @@ func (m *Manager) start(c config.Config, profile string, publish bool, key, orig
 	j.OriginRunID = origin
 	if origin != "" {
 		j.Stage = "probe"
+	}
+	if checkpoint != nil {
+		j.Stage, j.ResumedFromJobID = "download", resumeID
+		j.OriginRunID = checkpoint.Snapshot.OriginRunID
+		j.Warnings = append([]string{}, checkpoint.Snapshot.Warnings...)
+		j.SourceReports = model.CloneSourceReports(checkpoint.Snapshot.SourceReports)
+		j.Counts = checkpoint.Snapshot.Counts
+		j.Progress = checkpoint.Progress.Clone()
 	}
 	if publish {
 		j.Publication = &Publication{State: "pending", Items: []PublicationItem{}}
@@ -236,11 +285,23 @@ func (m *Manager) start(c config.Config, profile string, publish bool, key, orig
 		cancel()
 		return Job{}, err
 	}
+	if len(before) >= 100 {
+		_ = m.store.Remove(downloadCheckpointPath(before[0].ID))
+	}
 	m.active = j.ID
 	m.cancel = cancel
 	m.wg.Add(1)
 	started = true
-	go func() { defer m.wg.Done(); defer release(); defer cancel(); m.run(ctx, c.Clone(), j, candidates) }()
+	go func() {
+		defer m.wg.Done()
+		defer release()
+		defer cancel()
+		if checkpoint != nil {
+			m.complete(ctx, c.Clone(), j, checkpoint.Snapshot, checkpoint.ProbedAt)
+		} else {
+			m.run(ctx, c.Clone(), j, candidates)
+		}
+	}()
 	return clone(j), nil
 }
 func (m *Manager) edit(id string, fn func(*Job)) {
@@ -417,8 +478,26 @@ func (m *Manager) run(ctx context.Context, c config.Config, j Job, candidates []
 	}
 	results = optimizer.Filter(results, p, options.SortMetric)
 	m.edit(j.ID, func(job *Job) { job.Counts.QualityFiltered = job.Counts.ProbePassed - len(results) })
+	finishedProbe, _ := m.Get(j.ID)
+	snapshot := model.Snapshot{RunID: j.ID, ProfileID: j.ProfileID, ConfigRevision: c.Revision, StartedAt: j.StartedAt, Seed: seed, Total: len(candidates), Results: results, Warnings: warnings, SourceReports: sourceReports, OriginRunID: j.OriginRunID, Counts: finishedProbe.Counts, Diagnostics: finishedProbe.Progress.Diagnostics, Parameters: &model.RunParameters{Optimization: options, Profile: p}}
+	m.complete(ctx, c, j, snapshot, time.Now().UTC())
+}
+
+func (m *Manager) complete(ctx context.Context, c config.Config, j Job, snapshot model.Snapshot, probedAt time.Time) {
+	options, p := c.Optimization, c.Profiles[j.ProfileID]
+	results := snapshot.Results
+	snapshot.RunID, snapshot.ConfigRevision, snapshot.StartedAt = j.ID, c.Revision, j.StartedAt
+	snapshot.ResumedFromJobID, snapshot.ProbeFinishedAt = j.ResumedFromJobID, probedAt
+	snapshot.Parameters = &model.RunParameters{Optimization: options, Profile: p}
 	var downloadReport *model.DownloadReport
+	var err error
 	if options.Download.Enabled {
+		if len(results) > 0 {
+			if err := m.saveDownloadCheckpoint(j.ID, snapshot, probedAt); err != nil {
+				m.finish(j.ID, fmt.Errorf("cannot save download checkpoint: %w", err), 0)
+				return
+			}
+		}
 		m.edit(j.ID, func(job *Job) { job.Stage = "download" })
 		results, downloadReport, err = m.Downloader.Run(ctx, results, options.Download, func(report *model.DownloadReport) { m.edit(j.ID, func(job *Job) { job.Download = report }) })
 		if err != nil {
@@ -448,10 +527,9 @@ func (m *Manager) run(ctx context.Context, c config.Config, j Job, candidates []
 		results[i].Region = region.Name(results[i].Colo)
 		results[i].Source = j.ProfileID
 	}
-	snapshot := model.Snapshot{RunID: j.ID, ProfileID: j.ProfileID, ConfigRevision: c.Revision, StartedAt: j.StartedAt, FinishedAt: time.Now().UTC(), Seed: seed, Total: len(candidates), Results: results, Warnings: warnings, SourceReports: sourceReports}
+	snapshot.Results, snapshot.FinishedAt = results, time.Now().UTC()
 	snapshot.SortMetric = options.SortMetric
 	snapshot.OriginRunID = j.OriginRunID
-	snapshot.Parameters = &model.RunParameters{Optimization: options, Profile: p}
 	if options.Download.Enabled {
 		snapshot.Parameters.Optimization.Download = options.Download.Effective()
 	}
@@ -463,6 +541,8 @@ func (m *Manager) run(ctx context.Context, c config.Config, j Job, candidates []
 		m.finish(j.ID, err, 0)
 		return
 	}
+	m.edit(j.ID, func(job *Job) { job.DownloadResumeUntil = nil })
+	_ = m.store.Remove(downloadCheckpointPath(j.ID))
 	var publicationErr error
 	if j.PublishSubscriptions {
 		publicationErr = m.publishSubscriptions(ctx, c, j)

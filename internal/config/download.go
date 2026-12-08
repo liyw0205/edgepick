@@ -4,12 +4,14 @@ import (
 	"errors"
 	"math"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
 type DownloadOptions struct {
 	Enabled             bool    `json:"enabled"`
 	URL                 string  `json:"url"`
+	BuiltinSizeMB       int     `json:"builtinSizeMB"`
 	MaxCandidates       int     `json:"maxCandidates"`
 	Workers             int     `json:"workers"`
 	TimeoutMs           int     `json:"timeoutMs"`
@@ -21,9 +23,12 @@ type DownloadOptions struct {
 
 // Zero limits in old configuration files receive bounded defaults.
 func (o DownloadOptions) Effective() DownloadOptions {
+	if o.BuiltinSizeMB == 0 {
+		o.BuiltinSizeMB = 10
+	}
 	o.URL = strings.Trim(o.URL, " \t")
 	if o.URL == "" {
-		o.URL = "https://speed.cloudflare.com/__down?bytes=16777216"
+		o.URL = BuiltinDownloadURL(o.BuiltinSizeMB)
 	}
 	if o.MaxCandidates == 0 {
 		o.MaxCandidates = 20
@@ -46,8 +51,19 @@ func (o DownloadOptions) Effective() DownloadOptions {
 	return o
 }
 
+func BuiltinDownloadURL(sizeMB int) string {
+	return "https://speed.cloudflare.com/__down?bytes=" + strconv.FormatInt(int64(sizeMB)*1000000, 10)
+}
+
+func (o DownloadOptions) UsesBuiltin() bool { return strings.Trim(o.URL, " \t") == "" }
+
 func (o DownloadOptions) Validate() error {
 	o = o.Effective()
+	switch o.BuiltinSizeMB {
+	case 1, 5, 10, 20, 50, 100:
+	default:
+		return errors.New("built-in download size must be 1, 5, 10, 20, 50 or 100 MB")
+	}
 	u, err := url.Parse(o.URL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.Fragment != "" || len(o.URL) > 4096 || strings.ContainsAny(o.URL, "\r\n") {
 		return errors.New("download URL must be HTTP(S) without user credentials or fragments")

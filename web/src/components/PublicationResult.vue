@@ -3,7 +3,9 @@ import { jobState } from '../jobState'
 import SourceReports from './SourceReports.vue'
 import ProbeDiagnostics from './ProbeDiagnostics.vue'
 import DownloadReport from './DownloadReport.vue'
+import ResumeDownload from './ResumeDownload.vue'
 defineProps<{job:any}>()
+const emit=defineEmits<{updated:[config:any]}>()
 </script>
 <template>
   <div v-if="job.resultsSaved || job.publishSubscriptions">
@@ -18,4 +20,6 @@ defineProps<{job:any}>()
   <SourceReports :reports="job.sourceReports"/>
   <ProbeDiagnostics :diagnostics="job.progress?.diagnostics" :counts="job.counts"/>
   <DownloadReport :report="job.download"/>
+  <p v-if="job.resumedFromJobId" class="muted">下载续测 · {{job.resumedFromJobId}}</p>
+  <ResumeDownload :job="job" @updated="emit('updated',$event)"/>
 </template>

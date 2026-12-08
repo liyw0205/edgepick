@@ -91,6 +91,7 @@ func (s *Server) taskAPI(w http.ResponseWriter, r *http.Request) bool {
 			ProfileID            string `json:"profileId"`
 			ConfigRevision       int64  `json:"configRevision"`
 			PublishSubscriptions bool   `json:"publishSubscriptions"`
+			ResumeDownloadJobID  string `json:"resumeDownloadJobId,omitempty"`
 			Retest               *struct {
 				RunID     string   `json:"runId"`
 				Endpoints []string `json:"endpoints"`
@@ -106,7 +107,13 @@ func (s *Server) taskAPI(w http.ResponseWriter, r *http.Request) bool {
 		}
 		var j jobs.Job
 		var err error
-		if body.Retest != nil {
+		if body.Retest != nil && body.ResumeDownloadJobID != "" {
+			fail(w, 422, "job", "retest and download resume cannot be combined")
+			return true
+		}
+		if body.ResumeDownloadJobID != "" {
+			j, err = s.App.Jobs.StartDownloadResume(c, body.ProfileID, body.ResumeDownloadJobID, body.PublishSubscriptions)
+		} else if body.Retest != nil {
 			j, err = s.App.Jobs.StartRetest(c, body.ProfileID, body.Retest.RunID, body.Retest.Endpoints, body.PublishSubscriptions)
 		} else {
 			j, err = s.App.Jobs.Start(c, body.ProfileID, body.PublishSubscriptions)
@@ -175,7 +182,7 @@ func (s *Server) taskAPI(w http.ResponseWriter, r *http.Request) bool {
 		if end > len(results) {
 			end = len(results)
 		}
-		respond(w, 200, map[string]any{"items": results[offset:end], "total": len(results), "snapshot": map[string]any{"runId": snapshot.RunID, "originRunId": snapshot.OriginRunID, "profileId": snapshot.ProfileID, "configRevision": snapshot.ConfigRevision, "startedAt": snapshot.StartedAt, "finishedAt": snapshot.FinishedAt, "warnings": snapshot.Warnings, "sortMetric": snapshot.SortMetric, "parameters": snapshot.Parameters, "sourceReports": snapshot.SourceReports, "counts": snapshot.Counts, "diagnostics": snapshot.Diagnostics, "download": snapshot.Download}, "history": s.App.Jobs.History(profile)})
+		respond(w, 200, map[string]any{"items": results[offset:end], "total": len(results), "snapshot": map[string]any{"runId": snapshot.RunID, "originRunId": snapshot.OriginRunID, "resumedFromJobId": snapshot.ResumedFromJobID, "probeFinishedAt": snapshot.ProbeFinishedAt, "profileId": snapshot.ProfileID, "configRevision": snapshot.ConfigRevision, "startedAt": snapshot.StartedAt, "finishedAt": snapshot.FinishedAt, "warnings": snapshot.Warnings, "sortMetric": snapshot.SortMetric, "parameters": snapshot.Parameters, "sourceReports": snapshot.SourceReports, "counts": snapshot.Counts, "diagnostics": snapshot.Diagnostics, "download": snapshot.Download}, "history": s.App.Jobs.History(profile)})
 		return true
 	case path == "/api/results/export" && r.Method == "GET":
 		profile := r.URL.Query().Get("profile")

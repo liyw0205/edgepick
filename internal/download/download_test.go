@@ -2,9 +2,13 @@ package download
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -50,6 +54,122 @@ func TestDisabledDownloadDoesNoIO(t *testing.T) {
 	got, report, err := tester.Run(context.Background(), input, config.DownloadOptions{}, nil)
 	if err != nil || report != nil || len(got) != 2 || got[0].Download != nil {
 		t.Fatal("disabled download changed results")
+	}
+}
+
+func TestBuiltinDoesNotDependOnRejected16MiBFile(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("bytes") == "16777216" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		_, _ = w.Write(make([]byte, 2048))
+	}))
+	defer server.Close()
+	got, report, err := fixtureTester(server).Run(context.Background(), rows(1), config.DownloadOptions{Enabled: true}, nil)
+	if err != nil || len(got) != 1 || report.Passed != 1 {
+		t.Fatalf("built-in file rejected: %+v %v", report, err)
+	}
+}
+
+func TestBuiltinRejectedFileFallbackIsBoundedAndVisible(t *testing.T) {
+	for _, status := range []int{403, 404, 503, 429} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			var requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				if r.URL.Query().Get("bytes") != "1000000" {
+					w.WriteHeader(status)
+					return
+				}
+				_, _ = w.Write(make([]byte, 4096))
+			}))
+			defer server.Close()
+			tester := fixtureTester(server)
+			dial := tester.DialContext
+			tester.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+				if address == "speed.cloudflare.com:443" {
+					return nil, errors.New("fixture DNS route unavailable")
+				}
+				return dial(ctx, network, address)
+			}
+			got, report, err := tester.Run(context.Background(), rows(1), config.DownloadOptions{Enabled: true, BuiltinSizeMB: 50}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if status == 429 {
+				if len(got) != 0 || requests.Load() != 1 || report.Items[0].FallbackHTTPStatus != 0 {
+					t.Fatalf("retried rate limit: %+v", report)
+				}
+			} else if len(got) != 1 || requests.Load() != 2 || got[0].Download.FallbackHTTPStatus != status || got[0].Download.FileSizeMB != 1 || report.Bytes != 4096 {
+				t.Fatalf("fallback evidence: %+v", report)
+			}
+		})
+	}
+}
+
+func TestBuiltinPreflightUsesSmallGETWithoutRange(t *testing.T) {
+	var preflights, candidates atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != "speed.cloudflare.com" || r.TLS.ServerName != "speed.cloudflare.com" || r.Header.Get("Range") != "" {
+			t.Errorf("invalid built-in request: %+v", r)
+		}
+		if r.URL.Query().Get("bytes") == "1024" {
+			preflights.Add(1)
+			_, _ = w.Write(make([]byte, 1024))
+			return
+		}
+		if r.URL.Query().Get("bytes") != "5000000" {
+			t.Errorf("wrong tier: %s", r.URL)
+		}
+		candidates.Add(1)
+		_, _ = w.Write(make([]byte, 4096))
+	}))
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{"speed.cloudflare.com"}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, IsCA: true, BasicConstraintsValid: true}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, public, private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: private}}, MinVersion: tls.VersionTLS12}
+	server.StartTLS()
+	defer server.Close()
+	pool := x509.NewCertPool()
+	pool.AddCert(server.Certificate())
+	tester := fixtureTester(server)
+	tester.RootCAs = pool
+	input := rows(1)
+	input[0].Scheme = "https"
+	got, report, err := tester.Run(context.Background(), input, config.DownloadOptions{Enabled: true, BuiltinSizeMB: 5}, nil)
+	if err != nil || len(got) != 1 || report.Preflight.State != "passed" || report.Bytes != 5120 || preflights.Load() != 1 || candidates.Load() != 1 {
+		t.Fatalf("built-in preflight: %+v %v", report, err)
+	}
+}
+
+func TestDownloadReportsLiveProgressAndRejectsHTML(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if preflight(w, r) {
+			return
+		}
+		time.Sleep(400 * time.Millisecond)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte("<html>not a download</html>"))
+	}))
+	defer server.Close()
+	var initial, heartbeat bool
+	_, report, err := fixtureTester(server).Run(context.Background(), rows(1), config.DownloadOptions{Enabled: true, URL: server.URL}, func(r *model.DownloadReport) {
+		if r.Stage == "preflight" && r.Preflight.State == "running" {
+			initial = true
+		}
+		if r.Stage == "candidates" && len(r.Active) == 1 && r.ElapsedMs >= 200 {
+			heartbeat = true
+		}
+	})
+	if err != nil || !initial || !heartbeat || report.Items[0].Category != "html_response" || report.Stage != "done" {
+		t.Fatalf("live report/HTML: %+v %v", report, err)
 	}
 }
 
@@ -283,7 +403,7 @@ func TestCandidateMeasurementContinuesWhenSourcePreflightFails(t *testing.T) {
 
 func TestBlankURLUsesBuiltInSource(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Host != "speed.cloudflare.com" || r.URL.RequestURI() != "/__down?bytes=16777216" || r.Header.Get("Range") != "" {
+		if r.Host != "speed.cloudflare.com" || r.URL.RequestURI() != "/__down?bytes=10000000" || r.Header.Get("Range") != "" {
 			t.Errorf("unexpected built-in request: %s %s %+v", r.Host, r.URL.RequestURI(), r.Header)
 		}
 		_, _ = w.Write(make([]byte, 4096))

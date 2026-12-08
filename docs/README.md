@@ -2,7 +2,7 @@
 
 Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
-当前为 **v0.1.0-rc.19 候选版本**。发行包和校验文件由版本标签工作流打包发布，见 [发行版下载](https://github.com/liyw0205/edgepick/releases)。安装候选版需明确指定版本。
+当前为 **v0.1.0-rc.20 候选版本**。发行包和校验文件由版本标签工作流打包发布，见 [发行版下载](https://github.com/liyw0205/edgepick/releases)。安装候选版需明确指定版本。
 
 - Go 单文件程序，内嵌适配手机和电脑的网页管理界面，同时提供彩色终端菜单。
 - 默认端口 **19199**，可配置；Linux 数据按系统/用户环境保存，不跟随工作目录或二进制位置。其他平台暂保留工作目录的 `.cfip/`。
@@ -23,7 +23,7 @@ Linux 以 root 执行时默认安装到 `/usr/local/bin`，数据保存到 `/var
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.sh -o edgepick-install.sh
-sh edgepick-install.sh --version v0.1.0-rc.19 --start
+sh edgepick-install.sh --version v0.1.0-rc.20 --start
 edgepick --version
 ```
 
@@ -31,7 +31,7 @@ edgepick --version
 
 ```powershell
 Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.ps1 -OutFile edgepick-install.ps1
-./edgepick-install.ps1 -Version v0.1.0-rc.19 -Start
+./edgepick-install.ps1 -Version v0.1.0-rc.20 -Start
 edgepick.exe --version
 ```
 
@@ -78,7 +78,7 @@ edgepick start
 ./bin/edgepick update check
 ./bin/edgepick update sources
 ./bin/edgepick update test --source gh-proxy
-./bin/edgepick update install --version v0.1.0-rc.19 --source gh-proxy
+./bin/edgepick update install --version v0.1.0-rc.20 --source gh-proxy
 ./bin/edgepick stop
 ```
 
@@ -94,11 +94,19 @@ edgepick start
 
 结果页可勾选当前或历史快照中的端点后复测。每次最多 1000 个，只读取所选快照，不重新抓取来源、不重新随机抽样；地址族和端口必须符合当前已保存配置。新任务使用当前已保存的采样、质量和下载设置，保存 `originRunId`，原快照保持不变；取消或零合格结果不替换当前结果。复测成功产生的新快照只含此次选中的合格端点，不合并未选中的旧端点。CLI 示例：`./bin/edgepick retest --profile relay --run RUN_ID --endpoints 'https://192.0.2.1:443,https://[2001:db8::1]:443'`，可附加 `--publish`。终端菜单也提供筛选、复测和下载设置。
 
-下载测试由 `optimization.download.enabled` 控制，默认关闭，不要求 HOST/UUID。启用时默认最多测延迟最好的 20 个候选、单并发、每端点 3000ms/16MiB、整个下载阶段 60 秒/256MiB；可在页面或 `config set optimization.download.FIELD VALUE` 修改。数字 0 在下载预算字段中表示采用上述默认值，不表示无限；最低吞吐 `minMiBps=0` 不设速度门槛。URL 留空使用 `https://speed.cloudflare.com/__down?bytes=16777216`，自定义 HTTP(S) 文件必须可由候选 CDN 端点提供。测速前的源域名直连预检仅作诊断；预检失败时仍会尝试按候选固定 IP 下载，避免本机 DNS/直连路径问题跳过实际测速。上游 429、取消和阶段总预算耗尽仍会停止。
+下载测试由 `optimization.download.enabled` 控制，默认关闭，不要求 HOST/UUID。启用时默认最多测延迟最好的 20 个候选、单并发、每端点 3000ms/16MiB、整个下载阶段 60 秒/256MiB；可在页面或 `config set optimization.download.FIELD VALUE` 修改。数字 0 在下载预算字段中表示采用上述默认值，不表示无限；最低吞吐 `minMiBps=0` 不设速度门槛。URL 留空使用内置 Cloudflare 文件，`builtinSizeMB` 提供 1、5、10、20、50、100 MB，默认 10 MB（`https://speed.cloudflare.com/__down?bytes=10000000`）。文件大小使用十进制 MB，正文预算使用 MiB；读取始终受端点和任务预算约束，选择大文件不会自动放宽预算。
+
+内置源预检使用无 Range 的 1024 字节请求，不依赖原来可能被拒绝的 16 MiB 请求。候选下载遇到内置文件的 HTTP 403、404 或 5xx 时，在同一端点采样时限与共享流量预算内尝试一次 1 MB 文件；报告显示原状态码与回退大小，不将两次失败当作通过。自定义 URL 不自动回退，HTTP 429、TLS 错误和慢端点也不触发文件回退。网页响应、压缩响应和重定向均不视为测速文件。直连预检仅作诊断，普通失败仍会尝试按候选固定 IP 下载；上游 429、取消和阶段总预算耗尽仍会停止。
+
+自定义 HTTP(S) 文件必须可由候选 CDN 端点提供。普通网站下载可达不代表能通过 Cloudflare 候选下载；例如 [samplelib 的分级测试文件](https://samplelib.com/zh/sample-files-by-size.html) 在本次受限检查中走源站，固定 Cloudflare 候选的 TLS 握手失败，因此不作为内置候选测速源。可以参考其大小档位，但不能将源站普通下载速度记为候选吞吐。
 
 先按 URL 进行最多 1024 字节源预检，再固定候选 IP/端口连接；端点请求使用其 HTTP/HTTPS 协议，保留 URL 的 Host/SNI 和证书校验，不跟随重定向、不接受压缩正文。正文预算包含预检、成功和失败请求实际交给应用的字节；不包含 HTTP/TLS 头部及传输层缓冲，因此不是网卡流量的精确硬上限。吞吐量为实收 MiB 除以从请求开始到测量结束的秒数，包含连接和首字节等待；短文件可正常结束，完整记录字节及时间。连续三次端点限流会停止阶段。
 
 启用下载后只有完成测量且满足最低吞吐的端点进入最终排名，未完成端点不会按 0 速度冒充失败或合格；候选/预算不足可能使结果少于保留数。任务和快照保存预检、停止原因、每端点状态及 MiB/s；预检与端点明细还记录收到的 HTTP 状态码，未收到响应或旧记录不补填状态码。JSON 导出保留完整报告，CSV 导出保留端点吞吐指标，旧结果显示未测试。快照中的测速 URL 去掉查询参数。取消或没有端点通过下载测试时保留旧结果和旧订阅，直连预检失败但候选测量成功时正常保存新结果。
+
+下载阶段显示自己的完成数、当前端点、已读正文和耗时，不再复用已完成的延迟进度。`source unavailable; using validated cache` 表示候选来源使用有效缓存，是警告而非下载停止原因；应以下载报告中的实际状态与停止原因判断。
+
+下载前保存最多 200 个经过延迟与质量验证的候选检查点，有效期为原探测完成后 24 小时。下载失败、取消或服务中断后，可在优选任务或日志详情点击“从下载阶段继续”，修改下载设置并重试；也可运行 `edgepick resume-download --profile official --run TASK_ID`，终端菜单第 20 项提供同一操作。续测不重新抓来源、抽样或探测，沿用原候选、地区筛选和排序参数，仅采用当前下载设置；新任务关联 `resumedFromJobId`，快照保留原 `probeFinishedAt`。每次重试独立计算预算与下载记录，所有所选候选重新下载，不复用旧吞吐；不会将原延迟通过的候选直接发布。成功保存结果后移除本次检查点，未成功则保留旧结果。超过有效期需重新优选；检查点随最近 100 个任务保留，不包含下载 URL 或凭据，也不纳入配置备份。旧版本失败任务未保存检查点，升级不能补回。
 
 每个样本直连候选 IP 请求 `speed.cloudflare.com/cdn-cgi/trace`，分别记录 TCP 建连、TLS 握手、首字节和响应总耗时，并验证出口 IP 与数据中心代码。TCP 延迟只表示到候选 IP 的连接耗时，不等同于代理客户端请求目标网站的端到端延迟。优选不再访问 gstatic 204，也不执行 VLESS 隧道握手，因此单独优选无需配置 HOST 与 UUID；生成或发布订阅仍需要配置它们。旧配置中已停用的 `proxyMeanMs` 排序项按 TCP 延迟处理，自定义首字节或总耗时排序保持不变。为兼容旧版更新器，读取旧排序项时不改写配置文件；在网页或终端保存配置后才写入当前设置。旧版 v1 配置中的默认总保留数 50 仍会迁移到 100，已有 v2 配置中的自定义保留数不变。
 

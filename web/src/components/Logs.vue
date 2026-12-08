@@ -7,6 +7,7 @@ import EditorDialog from './EditorDialog.vue'
 import { jobState, scheduleState } from '../jobState'
 import PublicationResult from './PublicationResult.vue'
 const props=defineProps<{jobs:any[]}>()
+const emit=defineEmits<{updated:[config:any]}>()
 const category=ref('update'),query=ref(''),updates=ref<UpdateState[]>([]),schedules=ref<any[]>([]),error=ref(''),loading=ref(false),detail=ref<any>(null)
 let timer:ReturnType<typeof setTimeout>|undefined,controller:AbortController|undefined,stopped=false
 const items=computed(()=>{
@@ -34,5 +35,5 @@ onUnmounted(()=>{stopped=true;clearTimeout(timer);controller?.abort();document.r
     <p v-if="!items.length" class="empty">暂无匹配的记录</p>
     <article v-for="item in items" :key="item.id" class="log-row"><div><strong>{{item.title}}</strong><small>{{date(item.time)}} · {{item.state}}</small><p v-if="item.error" class="log-error">{{item.error}}</p></div><button @click="detail=item"><FileText :size="17"/>查看结果</button></article>
   </section>
-  <EditorDialog v-if="detail" title="日志详情" wide @close="detail=null"><dl class="details"><div><dt>时间</dt><dd>{{date(detail.time)}}</dd></div><div><dt>版本 / 任务</dt><dd>{{detail.title}}</dd></div><div><dt>状态</dt><dd>{{detail.state}}</dd></div></dl><p v-if="detail.error" class="log-error">{{detail.error}}</p><PublicationResult :job="detail.result.lastExecution||detail.result"/><pre class="release-notes">{{JSON.stringify(detail.result,null,2)}}</pre></EditorDialog>
+  <EditorDialog v-if="detail" title="日志详情" wide @close="detail=null"><dl class="details"><div><dt>时间</dt><dd>{{date(detail.time)}}</dd></div><div><dt>版本 / 任务</dt><dd>{{detail.title}}</dd></div><div><dt>状态</dt><dd>{{detail.state}}</dd></div></dl><p v-if="detail.error" class="log-error">{{detail.error}}</p><PublicationResult :job="detail.result.lastExecution||detail.result" @updated="emit('updated',$event)"/><pre class="release-notes">{{JSON.stringify(detail.result,null,2)}}</pre></EditorDialog>
 </template>

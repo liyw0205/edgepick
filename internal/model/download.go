@@ -1,13 +1,15 @@
 package model
 
 type DownloadMeasurement struct {
-	State      string  `json:"state"`
-	Category   string  `json:"category,omitempty"`
-	HTTPStatus int     `json:"httpStatus,omitempty"`
-	Bytes      int64   `json:"bytes"`
-	ElapsedMs  float64 `json:"elapsedMs"`
-	MiBps      float64 `json:"mibps"`
-	StopReason string  `json:"stopReason,omitempty"`
+	State              string  `json:"state"`
+	Category           string  `json:"category,omitempty"`
+	HTTPStatus         int     `json:"httpStatus,omitempty"`
+	Bytes              int64   `json:"bytes"`
+	ElapsedMs          float64 `json:"elapsedMs"`
+	MiBps              float64 `json:"mibps"`
+	StopReason         string  `json:"stopReason,omitempty"`
+	FileSizeMB         int     `json:"fileSizeMB,omitempty"`
+	FallbackHTTPStatus int     `json:"fallbackHttpStatus,omitempty"`
 }
 
 type DownloadItem struct {
@@ -16,6 +18,10 @@ type DownloadItem struct {
 }
 
 type DownloadReport struct {
+	Stage      string              `json:"stage,omitempty"`
+	Builtin    bool                `json:"builtin"`
+	FileSizeMB int                 `json:"fileSizeMB,omitempty"`
+	Active     []string            `json:"active,omitempty"`
 	Eligible   int                 `json:"eligible"`
 	Selected   int                 `json:"selected"`
 	Passed     int                 `json:"passed"`
@@ -34,6 +40,7 @@ func (r *DownloadReport) Clone() *DownloadReport {
 		return nil
 	}
 	out := *r
+	out.Active = append([]string{}, r.Active...)
 	out.Items = append([]DownloadItem{}, r.Items...)
 	return &out
 }

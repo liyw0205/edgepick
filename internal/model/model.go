@@ -71,22 +71,24 @@ func (r Result) LatencyMeanMs() float64 {
 }
 
 type Snapshot struct {
-	RunID          string            `json:"runId"`
-	OriginRunID    string            `json:"originRunId,omitempty"`
-	ProfileID      string            `json:"profileId"`
-	ConfigRevision int64             `json:"configRevision"`
-	StartedAt      time.Time         `json:"startedAt"`
-	FinishedAt     time.Time         `json:"finishedAt"`
-	Seed           int64             `json:"seed"`
-	Total          int               `json:"total"`
-	Results        []Result          `json:"results"`
-	Warnings       []string          `json:"warnings"`
-	SortMetric     string            `json:"sortMetric,omitempty"`
-	Parameters     *RunParameters    `json:"parameters,omitempty"`
-	SourceReports  []SourceReport    `json:"sourceReports,omitempty"`
-	Counts         *StageCounts      `json:"counts,omitempty"`
-	Diagnostics    *ProbeDiagnostics `json:"diagnostics,omitempty"`
-	Download       *DownloadReport   `json:"download,omitempty"`
+	RunID            string            `json:"runId"`
+	OriginRunID      string            `json:"originRunId,omitempty"`
+	ResumedFromJobID string            `json:"resumedFromJobId,omitempty"`
+	ProbeFinishedAt  time.Time         `json:"probeFinishedAt,omitempty"`
+	ProfileID        string            `json:"profileId"`
+	ConfigRevision   int64             `json:"configRevision"`
+	StartedAt        time.Time         `json:"startedAt"`
+	FinishedAt       time.Time         `json:"finishedAt"`
+	Seed             int64             `json:"seed"`
+	Total            int               `json:"total"`
+	Results          []Result          `json:"results"`
+	Warnings         []string          `json:"warnings"`
+	SortMetric       string            `json:"sortMetric,omitempty"`
+	Parameters       *RunParameters    `json:"parameters,omitempty"`
+	SourceReports    []SourceReport    `json:"sourceReports,omitempty"`
+	Counts           *StageCounts      `json:"counts,omitempty"`
+	Diagnostics      *ProbeDiagnostics `json:"diagnostics,omitempty"`
+	Download         *DownloadReport   `json:"download,omitempty"`
 }
 
 // Only test parameters belong in snapshots; credentials and source URLs do not.

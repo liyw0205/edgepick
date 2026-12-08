@@ -4,6 +4,7 @@ export const failureNames: Record<string, string> = {
   trace_parse: 'Trace 内容无效', ws: 'WebSocket 升级失败', cancelled: '已取消', unknown: '其他错误',
   network: '网络错误', request: '请求无效', source_response: '来源响应无效', source_parse: '来源解析失败',
   storage: '保存失败', cache_expired: '缓存已过期', cache_invalid: '缓存无效', no_match: '没有匹配的候选',
+  html_response: '返回网页而非测速文件',
   rate_limited:'上游限流',compressed_response:'响应启用了压缩',response_body:'正文读取失败',empty_response:'响应正文为空',below_minimum:'吞吐量低于门槛',
 }
 export function failureName(value: string) { return failureNames[value] || value }

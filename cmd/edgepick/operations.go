@@ -66,7 +66,7 @@ func operation(dir string, args []string) error {
 		return err
 	}
 	switch args[0] {
-	case "optimize", "retest":
+	case "optimize", "retest", "resume-download":
 		config, err := c.Request("GET", "/api/config", nil)
 		if err != nil {
 			return err
@@ -78,6 +78,12 @@ func operation(dir string, args []string) error {
 			return err
 		}
 		request := map[string]any{"profileId": *profile, "configRevision": cfg.Revision, "publishSubscriptions": *publish}
+		if args[0] == "resume-download" {
+			if *runID == "" {
+				return errors.New("resume-download requires --run TASK_ID")
+			}
+			request["resumeDownloadJobId"] = *runID
+		}
 		if args[0] == "retest" {
 			if *runID == "" || strings.TrimSpace(*endpoints) == "" {
 				return errors.New("retest requires --run ID and --endpoints scheme://IP:port,...")
@@ -122,7 +128,11 @@ func operation(dir string, args []string) error {
 					return err
 				}
 				if !*asJSON {
-					fmt.Fprintf(os.Stderr, "\r%s  %d/%d  passed %d   ", job.Stage, job.Progress.Done, job.Progress.Total, job.Progress.Passed)
+					if job.Stage == "download" && job.Download != nil {
+						fmt.Fprintf(os.Stderr, "\rdownload %s  %d/%d  passed %d  %.3f MiB  %.1fs   ", job.Download.Stage, len(job.Download.Items), job.Download.Selected, job.Download.Passed, float64(job.Download.Bytes)/(1<<20), job.Download.ElapsedMs/1000)
+					} else {
+						fmt.Fprintf(os.Stderr, "\r%s  %d/%d  passed %d   ", job.Stage, job.Progress.Done, job.Progress.Total, job.Progress.Passed)
+					}
 				}
 				if job.State != "running" {
 					if !*asJSON {

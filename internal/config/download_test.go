@@ -12,9 +12,18 @@ func TestDownloadLimitsAndRedaction(t *testing.T) {
 	}
 	for _, raw := range []string{"", " \t "} {
 		o := DownloadOptions{URL: raw}
-		if o.Effective().URL != "https://speed.cloudflare.com/__down?bytes=16777216" || o.Validate() != nil {
+		if o.Effective().URL != "https://speed.cloudflare.com/__down?bytes=10000000" || o.Validate() != nil {
 			t.Fatalf("blank URL did not use the built-in source: %q", raw)
 		}
+	}
+	for _, size := range []int{1, 5, 10, 20, 50, 100} {
+		o := DownloadOptions{BuiltinSizeMB: size}
+		if o.Validate() != nil || o.Effective().URL != BuiltinDownloadURL(size) {
+			t.Fatalf("invalid built-in size: %d", size)
+		}
+	}
+	if (DownloadOptions{BuiltinSizeMB: 16}).Validate() == nil {
+		t.Fatal("accepted unknown built-in size")
 	}
 	for _, bad := range []DownloadOptions{{Workers: 5}, {MaxCandidates: 201}, {MaxMiB: 65}, {TotalMiB: 1025}, {TimeoutMs: 99}, {TotalTimeoutSeconds: 301}, {MinMiBps: math.NaN()}, {URL: "https://user:secret@example.com/file"}, {URL: "file:///tmp/file"}, {URL: "https://example.com/file#fragment"}, {URL: "\r\n"}, {URL: "https://example.com/file\n"}} {
 		if bad.Validate() == nil {
