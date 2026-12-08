@@ -90,15 +90,22 @@ func (t Tester) Run(ctx context.Context, results []model.Result, settings config
 	}
 	report.Preflight = t.measure(stageCtx, nil, o, limits, 1024)
 	if report.Preflight.State != "passed" {
-		report.StopReason = "source_unavailable"
-		if report.Preflight.Category == "rate_limited" {
-			report.StopReason = "rate_limited"
-		}
+		// The source's DNS route can fail while a fixed candidate address works.
 		if ctx.Err() != nil {
 			report.StopReason = "cancelled"
+			emit()
+			return nil, report, ctx.Err()
 		}
-		emit()
-		return nil, report, ctx.Err()
+		if report.Preflight.Category == "rate_limited" {
+			report.StopReason = "rate_limited"
+			emit()
+			return nil, report, nil
+		}
+		if stageCtx.Err() != nil {
+			report.StopReason = "time_budget"
+			emit()
+			return nil, report, nil
+		}
 	}
 	emit()
 	type measured struct {
@@ -202,10 +209,13 @@ func (t Tester) Run(ctx context.Context, results []model.Result, settings config
 			stop = "cancelled"
 		}
 	}
-	report.StopReason = stop
-	if stop == "" && report.Selected < len(results) {
-		report.StopReason = "candidate_limit"
+	if stop == "" && report.Passed == 0 {
+		stop = "no_endpoint_passed"
 	}
+	if stop == "" && report.Selected < len(results) {
+		stop = "candidate_limit"
+	}
+	report.StopReason = stop
 	sort.Slice(report.Items, func(i, j int) bool { return report.Items[i].Endpoint < report.Items[j].Endpoint })
 	out := make([]model.Result, 0, len(passed))
 	for i := 0; i < report.Selected; i++ {
@@ -278,6 +288,7 @@ func (t Tester) measure(ctx context.Context, candidate *model.Candidate, o confi
 		return
 	}
 	defer resp.Body.Close()
+	m.HTTPStatus = resp.StatusCode
 	if resp.StatusCode == 429 {
 		m.State = "failed"
 		m.Category = "rate_limited"

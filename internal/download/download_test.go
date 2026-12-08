@@ -89,10 +89,10 @@ func TestHTTPSIdentityHostSNIAndFixedIPv6Endpoint(t *testing.T) {
 		t.Fatalf("escaped endpoint: %v", addresses)
 	}
 	mu.Unlock()
-	// The same URL without the fixture trust root must fail at preflight.
+	// Both the preflight and the candidate must reject an untrusted certificate.
 	tester.RootCAs = nil
 	_, report, err = tester.Run(context.Background(), input, config.DownloadOptions{Enabled: true, URL: "https://example.com/file"}, nil)
-	if err != nil || report.StopReason != "source_unavailable" || len(report.Items) != 0 || report.Preflight.Category != "tls" {
+	if err != nil || report.StopReason != "no_endpoint_passed" || report.Failed != 1 || len(report.Items) != 1 || report.Items[0].Category != "tls" || report.Preflight.Category != "tls" {
 		t.Fatalf("certificate validation bypassed: %+v %v", report, err)
 	}
 }
@@ -234,8 +234,107 @@ func TestRateLimitAndSourcePreflight(t *testing.T) {
 	server2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(503) }))
 	defer server2.Close()
 	_, report, err = fixtureTester(server2).Run(context.Background(), rows(10), config.DownloadOptions{Enabled: true, URL: server2.URL}, nil)
-	if err != nil || report.StopReason != "source_unavailable" || report.NotTested != 10 || len(report.Items) != 0 {
+	if err != nil || report.StopReason != "no_endpoint_passed" || report.Failed != 10 || report.NotTested != 0 || len(report.Items) != 10 || report.Preflight.HTTPStatus != 503 || report.Items[0].HTTPStatus != 503 {
 		t.Fatalf("preflight: %+v %v", report, err)
+	}
+}
+
+func TestCandidateMeasurementContinuesWhenSourcePreflightFails(t *testing.T) {
+	for _, status := range []int{0, 403, 416} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Host != "example.com" || r.TLS.ServerName != "example.com" || r.URL.RequestURI() != "/file?token=private" {
+					t.Errorf("source identity changed: %s %s %s", r.Host, r.TLS.ServerName, r.URL.RequestURI())
+				}
+				if r.Header.Get("Range") != "" {
+					w.WriteHeader(status)
+					return
+				}
+				_, _ = w.Write([]byte("candidate response"))
+			}))
+			defer server.Close()
+			pool := x509.NewCertPool()
+			pool.AddCert(server.Certificate())
+			input := rows(1)
+			input[0].IP = netip.MustParseAddr("2001:db8::123")
+			input[0].Port, input[0].Scheme = 8443, "https"
+			var preflightAttempts, candidateAttempts atomic.Int32
+			tester := Tester{RootCAs: pool, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+				switch address {
+				case "example.com:443":
+					preflightAttempts.Add(1)
+					if status == 0 {
+						return nil, errors.New("source route unavailable")
+					}
+				case "[2001:db8::123]:8443":
+					candidateAttempts.Add(1)
+				default:
+					t.Errorf("unexpected dial address: %s", address)
+				}
+				return (&net.Dialer{}).DialContext(ctx, "tcp", server.Listener.Addr().String())
+			}}
+			got, report, err := tester.Run(context.Background(), input, config.DownloadOptions{Enabled: true, URL: "https://example.com/file?token=private", MinMiBps: 0.000001}, nil)
+			if err != nil || len(got) != 1 || report.Passed != 1 || report.Preflight.State != "failed" || report.Preflight.HTTPStatus != status || report.StopReason != "" || preflightAttempts.Load() != 1 || candidateAttempts.Load() != 1 || report.Bytes != 18 || got[0].Download.HTTPStatus != 200 {
+				t.Fatalf("candidate fallback: got=%+v report=%+v err=%v", got, report, err)
+			}
+		})
+	}
+}
+
+func TestBlankURLUsesBuiltInSource(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != "speed.cloudflare.com" || r.URL.RequestURI() != "/__down?bytes=16777216" || r.Header.Get("Range") != "" {
+			t.Errorf("unexpected built-in request: %s %s %+v", r.Host, r.URL.RequestURI(), r.Header)
+		}
+		_, _ = w.Write(make([]byte, 4096))
+	}))
+	defer server.Close()
+	for _, raw := range []string{"", "  \t "} {
+		var direct, candidates atomic.Int32
+		tester := Tester{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			if address == "speed.cloudflare.com:443" {
+				direct.Add(1)
+				return nil, errors.New("fixture route unavailable")
+			}
+			if address != rows(1)[0].Address() {
+				t.Errorf("unexpected candidate address: %s", address)
+			}
+			candidates.Add(1)
+			return (&net.Dialer{}).DialContext(ctx, "tcp", server.Listener.Addr().String())
+		}}
+		got, report, err := tester.Run(context.Background(), rows(1), config.DownloadOptions{Enabled: true, URL: raw}, nil)
+		if err != nil || len(got) != 1 || direct.Load() != 1 || candidates.Load() != 1 || report.Preflight.State != "failed" || report.Passed != 1 || report.Bytes != 4096 {
+			t.Fatalf("built-in fallback: report=%+v err=%v", report, err)
+		}
+	}
+}
+
+func TestPreflightStopsOnRateLimitCancellationAndTotalDeadline(t *testing.T) {
+	for _, reason := range []string{"rate_limited", "cancelled", "time_budget"} {
+		t.Run(reason, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if reason == "rate_limited" {
+					w.WriteHeader(429)
+					return
+				}
+				if reason == "cancelled" {
+					cancel()
+				}
+				<-r.Context().Done()
+			}))
+			defer server.Close()
+			var calls atomic.Int32
+			tester := Tester{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+				calls.Add(1)
+				return (&net.Dialer{}).DialContext(ctx, "tcp", server.Listener.Addr().String())
+			}}
+			got, report, err := tester.Run(ctx, rows(2), config.DownloadOptions{Enabled: true, URL: server.URL, TotalTimeoutSeconds: 1}, nil)
+			if len(got) != 0 || report.StopReason != reason || report.NotTested != 2 || len(report.Items) != 0 || calls.Load() != 1 || (reason == "cancelled") != errors.Is(err, context.Canceled) {
+				t.Fatalf("preflight stop: %+v err=%v calls=%d", report, err, calls.Load())
+			}
+		})
 	}
 }
 

@@ -432,7 +432,11 @@ func (m *Manager) run(ctx context.Context, c config.Config, j Job, candidates []
 		job.Counts.Filtered = job.Counts.ProbePassed - len(results)
 	})
 	if len(results) == 0 {
-		m.finish(j.ID, errors.New("no endpoint passed validation; previous results preserved"), 0)
+		message := "no endpoint passed validation; previous results preserved"
+		if downloadReport != nil && downloadReport.Eligible > 0 {
+			message = fmt.Sprintf("no endpoint passed download validation (%s); previous results preserved", downloadReport.StopReason)
+		}
+		m.finish(j.ID, errors.New(message), 0)
 		return
 	}
 	if ctx.Err() != nil {

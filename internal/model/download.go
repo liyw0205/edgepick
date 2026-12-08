@@ -3,6 +3,7 @@ package model
 type DownloadMeasurement struct {
 	State      string  `json:"state"`
 	Category   string  `json:"category,omitempty"`
+	HTTPStatus int     `json:"httpStatus,omitempty"`
 	Bytes      int64   `json:"bytes"`
 	ElapsedMs  float64 `json:"elapsedMs"`
 	MiBps      float64 `json:"mibps"`

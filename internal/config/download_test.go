@@ -10,7 +10,13 @@ func TestDownloadLimitsAndRedaction(t *testing.T) {
 	if defaults.Enabled || defaults.Workers != 1 || defaults.MaxCandidates != 20 || defaults.MaxMiB != 16 || defaults.TotalMiB != 256 || defaults.TimeoutMs != 3000 || defaults.TotalTimeoutSeconds != 60 {
 		t.Fatalf("defaults: %+v", defaults)
 	}
-	for _, bad := range []DownloadOptions{{Workers: 5}, {MaxCandidates: 201}, {MaxMiB: 65}, {TotalMiB: 1025}, {TimeoutMs: 99}, {TotalTimeoutSeconds: 301}, {MinMiBps: math.NaN()}, {URL: "https://user:secret@example.com/file"}, {URL: "file:///tmp/file"}, {URL: "https://example.com/file#fragment"}} {
+	for _, raw := range []string{"", " \t "} {
+		o := DownloadOptions{URL: raw}
+		if o.Effective().URL != "https://speed.cloudflare.com/__down?bytes=16777216" || o.Validate() != nil {
+			t.Fatalf("blank URL did not use the built-in source: %q", raw)
+		}
+	}
+	for _, bad := range []DownloadOptions{{Workers: 5}, {MaxCandidates: 201}, {MaxMiB: 65}, {TotalMiB: 1025}, {TimeoutMs: 99}, {TotalTimeoutSeconds: 301}, {MinMiBps: math.NaN()}, {URL: "https://user:secret@example.com/file"}, {URL: "file:///tmp/file"}, {URL: "https://example.com/file#fragment"}, {URL: "\r\n"}, {URL: "https://example.com/file\n"}} {
 		if bad.Validate() == nil {
 			t.Fatalf("accepted invalid limits: %+v", bad)
 		}

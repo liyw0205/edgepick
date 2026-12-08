@@ -21,6 +21,7 @@ type DownloadOptions struct {
 
 // Zero limits in old configuration files receive bounded defaults.
 func (o DownloadOptions) Effective() DownloadOptions {
+	o.URL = strings.Trim(o.URL, " \t")
 	if o.URL == "" {
 		o.URL = "https://speed.cloudflare.com/__down?bytes=16777216"
 	}

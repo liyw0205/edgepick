@@ -30,7 +30,7 @@ func TestDownloadJobPersistsEvidenceAndKeepsPreviousOnFailure(t *testing.T) {
 	m.Families = func() (bool, bool) { return true, true }
 	var unavailable atomic.Bool
 	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if unavailable.Load() {
+		if unavailable.Load() || r.Header.Get("Range") != "" {
 			w.WriteHeader(503)
 			return
 		}
@@ -65,7 +65,7 @@ func TestDownloadJobPersistsEvidenceAndKeepsPreviousOnFailure(t *testing.T) {
 		t.Fatalf("download not connected to job: %+v", j)
 	}
 	snapshot, err := m.Results("relay", "")
-	if err != nil || snapshot.Download == nil || snapshot.Results[0].Download == nil || snapshot.Download.Bytes != 3072 {
+	if err != nil || snapshot.Download == nil || snapshot.Results[0].Download == nil || snapshot.Download.Bytes != 2048 || snapshot.Download.Preflight.State != "failed" || snapshot.Download.Preflight.HTTPStatus != 503 {
 		t.Fatalf("download snapshot: %+v %v", snapshot, err)
 	}
 	encoded, _ := json.Marshal(snapshot)
@@ -79,7 +79,7 @@ func TestDownloadJobPersistsEvidenceAndKeepsPreviousOnFailure(t *testing.T) {
 	}
 	unavailable.Store(true)
 	failed := run()
-	if failed.State != "failed" || failed.Download.StopReason != "source_unavailable" {
+	if failed.State != "failed" || failed.Download.StopReason != "no_endpoint_passed" || !strings.Contains(failed.Error, "download validation (no_endpoint_passed)") || failed.Download.Failed != 1 || len(failed.Download.Items) != 1 {
 		t.Fatalf("failed preflight: %+v", failed)
 	}
 	current, _ := m.Results("relay", "")
