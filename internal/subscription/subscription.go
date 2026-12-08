@@ -327,6 +327,7 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (out
 	report.MinimumNodes, report.MaxResultAgeHours = s.MinimumNodes, s.MaxResultAgeHours
 	var results []model.Result
 	var sources []SnapshotReference
+	limits := map[string]config.Optimization{}
 	metric := s.SortMetric
 	inherit := metric == "inherit" || metric == ""
 	if inherit {
@@ -344,6 +345,9 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (out
 			}
 		}
 		sources = append(sources, SnapshotReference{ProfileID: profile, RunID: snapshot.RunID, FinishedAt: snapshot.FinishedAt, SortMetric: snapshot.SortMetric, ConfigRevision: snapshot.ConfigRevision})
+		if snapshot.Parameters != nil {
+			limits[profile] = snapshot.Parameters.Optimization
+		}
 		if inherit {
 			if !optimizer.ValidMetric(snapshot.SortMetric) {
 				return s, fmt.Errorf("saved results for %s have unknown sort metric; select an explicit subscription sort metric (TCP for legacy compatibility)", profile)
@@ -423,6 +427,8 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (out
 	if ctx.Err() != nil {
 		return s, ctx.Err()
 	}
+	// Only distinct, WS-valid nodes consume profile and regional retention slots.
+	profileCounts, regionCounts := map[string]int{}, map[string]map[string]int{}
 	seen := map[string]bool{}
 	names := map[string]bool{"EdgePick": true, "Auto": true, "direct": true}
 	nodes := []Node{}
@@ -435,7 +441,19 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (out
 		if seen[ip] {
 			continue
 		}
+		options := limits[r.Source]
+		if options.TopN > 0 && profileCounts[r.Source] >= options.TopN {
+			continue
+		}
+		if regionCounts[r.Source] == nil {
+			regionCounts[r.Source] = map[string]int{}
+		}
+		if options.PerRegionLimit > 0 && regionCounts[r.Source][r.Region] >= options.PerRegionLimit {
+			continue
+		}
 		seen[ip] = true
+		profileCounts[r.Source]++
+		regionCounts[r.Source][r.Region]++
 		baseName := nodeName(s, r, len(nodes)+1)
 		name := baseName
 		for suffix := 2; names[name]; suffix++ {

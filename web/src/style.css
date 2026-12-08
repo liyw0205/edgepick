@@ -98,6 +98,10 @@ summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .source-report strong { font-size: 14px; font-weight: 600; }
 .diagnostics { width: 100%; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
 .diagnostics summary { cursor: pointer; padding: 12px 0; }
+.report-trigger { margin: 8px 8px 8px 0; }
+.risk-actions { flex-wrap: wrap; margin-bottom: 16px; }
+.risk-filterbar { display: flex; align-items: end; gap: 16px; margin-bottom: 16px; }
+.risk-filterbar label { flex: 1; min-width: 0; }
 .diagnostics ul { padding-left: 24px; }
 body:has(dialog[open]) { overflow: hidden; }
 .editor-dialog {

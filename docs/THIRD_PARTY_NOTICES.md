@@ -19,3 +19,5 @@ EdgePick 为独立实现。CFData-WEB 和 Sub-Store 仅作为功能行为的参�
 客户端入口目前使用随程序提供的 Lucide 通用设备图标，并显示客户端名称，不分发客户端商标图形或标志。二维码在本机生成。发行包的许可证目录中包含依赖许可证的完整原文。
 
 构建和测试依赖包括 Vite（MIT）、TypeScript（Apache-2.0）、Vue TSC（MIT）、Playwright（Apache-2.0）及其间接依赖。各组件遵循其上游许可证；许可证原文不做翻译或改写。
+
+出口风险检测通过外部可选 sing-box 1.14.7 进程执行代理协议。sing-box 由 SagerNet 发布，采用 GPL-3.0-or-later，来源为 https://github.com/SagerNet/sing-box；EdgePick 发行包不包含该核心或其源代码，用户自行安装并遵守上游许可。IPPure 为外部公开 API 服务，EdgePick 不包含其网页应用代码。

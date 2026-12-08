@@ -2,7 +2,7 @@
 
 Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
-当前为 **v0.1.0-rc.21 候选版本**。发行包和校验文件由版本标签工作流打包发布，见 [发行版下载](https://github.com/liyw0205/edgepick/releases)。安装候选版需明确指定版本。
+当前为 **v0.1.0-rc.22 候选版本**。发行包和校验文件由版本标签工作流打包发布，见 [发行版下载](https://github.com/liyw0205/edgepick/releases)。安装候选版需明确指定版本。
 
 - Go 单文件程序，内嵌适配手机和电脑的网页管理界面，同时提供彩色终端菜单。
 - 默认端口 **19199**，可配置；Linux 数据按系统/用户环境保存，不跟随工作目录或二进制位置。其他平台暂保留工作目录的 `.cfip/`。
@@ -23,7 +23,7 @@ Linux 以 root 执行时默认安装到 `/usr/local/bin`，数据保存到 `/var
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.sh -o edgepick-install.sh
-sh edgepick-install.sh --version v0.1.0-rc.21 --start
+sh edgepick-install.sh --version v0.1.0-rc.22 --start
 edgepick --version
 ```
 
@@ -31,7 +31,7 @@ edgepick --version
 
 ```powershell
 Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.ps1 -OutFile edgepick-install.ps1
-./edgepick-install.ps1 -Version v0.1.0-rc.21 -Start
+./edgepick-install.ps1 -Version v0.1.0-rc.22 -Start
 edgepick.exe --version
 ```
 
@@ -78,7 +78,7 @@ edgepick start
 ./bin/edgepick update check
 ./bin/edgepick update sources
 ./bin/edgepick update test --source gh-proxy
-./bin/edgepick update install --version v0.1.0-rc.21 --source gh-proxy
+./bin/edgepick update install --version v0.1.0-rc.22 --source gh-proxy
 ./bin/edgepick stop
 ```
 
@@ -94,7 +94,7 @@ edgepick start
 
 结果页可勾选当前或历史快照中的端点后复测。每次最多 1000 个，只读取所选快照，不重新抓取来源、不重新随机抽样；地址族和端口必须符合当前已保存配置。新任务使用当前已保存的采样、质量和下载设置，保存 `originRunId`，原快照保持不变；取消或零合格结果不替换当前结果。复测成功产生的新快照只含此次选中的合格端点，不合并未选中的旧端点。CLI 示例：`./bin/edgepick retest --profile relay --run RUN_ID --endpoints 'https://192.0.2.1:443,https://[2001:db8::1]:443'`，可附加 `--publish`。终端菜单也提供筛选、复测和下载设置。
 
-下载测试由 `optimization.download.enabled` 控制，默认关闭，不要求 HOST/UUID。启用时默认最多测延迟最好的 20 个候选、单并发、每端点 3000ms/16MiB、整个下载阶段 60 秒/256MiB；可在页面或 `config set optimization.download.FIELD VALUE` 修改。数字 0 在下载预算字段中表示采用上述默认值，不表示无限；最低吞吐 `minMiBps=0` 不设速度门槛。URL 留空使用内置 Cloudflare 文件，`builtinSizeMB` 提供 1、5、10、20、50、100 MB，默认 10 MB（`https://speed.cloudflare.com/__down?bytes=10000000`）。文件大小使用十进制 MB，正文预算使用 MiB；读取始终受端点和任务预算约束，选择大文件不会自动放宽预算。
+下载测试由 `optimization.download.enabled` 控制，默认关闭，不要求 HOST/UUID。启用时按所选延迟指标排序，各地区轮流选取，优先不同 IP/协议，再尝试备用端口；下载前不执行地区保留限额，也不会因最快地区或重复端口占满名额而丢掉其他地区。默认最多测 20 个候选、单并发、每端点 3000ms/16MiB、整个下载阶段 60 秒/256MiB；可在页面或 `config set optimization.download.FIELD VALUE` 修改。数字 0 在下载预算字段中表示采用上述默认值，不表示无限；最低吞吐 `minMiBps=0` 不设速度门槛。URL 留空使用内置 Cloudflare 文件，`builtinSizeMB` 提供 1、5、10、20、50、100 MB，默认 10 MB（`https://speed.cloudflare.com/__down?bytes=10000000`）。文件大小使用十进制 MB，正文预算使用 MiB；读取始终受端点和任务预算约束，选择大文件不会自动放宽预算。
 
 内置源预检使用无 Range 的 1024 字节请求，不依赖原来可能被拒绝的 16 MiB 请求。候选下载遇到内置文件的 HTTP 403、404 或 5xx 时，在同一端点采样时限与共享流量预算内尝试一次 1 MB 文件；报告显示原状态码与回退大小，不将两次失败当作通过。自定义 URL 不自动回退，HTTP 429、TLS 错误和慢端点也不触发文件回退。网页响应、压缩响应和重定向均不视为测速文件。直连预检仅作诊断，普通失败仍会尝试按候选固定 IP 下载；上游 429、取消和阶段总预算耗尽仍会停止。
 
@@ -105,6 +105,10 @@ edgepick start
 启用下载后只有完成测量且满足最低吞吐的端点进入最终排名，未完成端点不会按 0 速度冒充失败或合格；候选/预算不足可能使结果少于保留数。任务和快照保存预检、停止原因、每端点状态及 MiB/s；预检与端点明细还记录收到的 HTTP 状态码，未收到响应或旧记录不补填状态码。JSON 导出保留完整报告，CSV 导出保留端点吞吐指标，旧结果显示未测试。快照中的测速 URL 去掉查询参数。取消或没有端点通过下载测试时保留旧结果和旧订阅，直连预检失败但候选测量成功时正常保存新结果。
 
 下载阶段显示自己的完成数、当前端点、已读正文和耗时，不再复用已完成的延迟进度。`source unavailable; using validated cache` 表示候选来源使用有效缓存，是警告而非下载停止原因；应以下载报告中的实际状态与停止原因判断。
+
+来源检查记录、下载测试记录和探测统计通过窗口查看，不在页面向下展开；日志详情中的统计也可打开独立窗口，关闭后返回原详情。
+
+新优选另外保存最多 1000 个已通过质量验证的发布候选，启用下载时只保存实际下载通过的端点。订阅生成先检查候选的地址族、协议和 WS，再对有效节点按 IP 去重，应用原任务的每地区限额与总保留数，最后应用订阅节点上限；WS 失败不占名额，其他端口和后续候选可补位。该候选池与当前快照一起保留/清理，不修改结果列表与导出，也不自动增加下载预算。旧快照没有候选池时仍使用原有结果，升级无法补回先前丢弃的候选。
 
 下载前保存最多 200 个经过延迟与质量验证的候选检查点，有效期为原探测完成后 24 小时。下载失败、取消或服务中断后，可在优选任务或日志详情点击“从下载阶段继续”，修改下载设置并重试；也可运行 `edgepick resume-download --profile official --run TASK_ID`，终端菜单第 20 项提供同一操作。续测不重新抓来源、抽样或探测，沿用原候选、地区筛选和排序参数，仅采用当前下载设置；新任务关联 `resumedFromJobId`，快照保留原 `probeFinishedAt`。每次重试独立计算预算与下载记录，所有所选候选重新下载，不复用旧吞吐；不会将原延迟通过的候选直接发布。成功保存结果后移除本次检查点，未成功则保留旧结果。超过有效期需重新优选；检查点随最近 100 个任务保留，不包含下载 URL 或凭据，也不纳入配置备份。旧版本失败任务未保存检查点，升级不能补回。
 
@@ -137,6 +141,16 @@ IP 结果的中文地区来自 Cloudflare trace 数据中心代码映射，不�
 节点的 TLS 服务器名称（SNI）默认取 edgetunnel HOST。连接优选 IP 时，客户端用该域名进行 TLS 握手并验证证书。需要单独指定域名时，可展开设置页的“高级 TLS 设置”。
 
 `/sub?token=订阅密钥` 根据客户端标识（User-Agent）自动选择格式，也可通过 `format=clash|singbox|v2ray|vless` 明确指定格式。普通旧版 Clash 不支持 VLESS，请使用 Mihomo/Clash Meta。所有格式在本机生成，不调用第三方订阅转换服务。
+
+## 出口风险检测
+
+结果页可选择最多 20 个端点，在“出口风险检测”窗口启动独立任务。使用 sing-box 1.14.7 的固定 VLESS + WS 出站，通过公开 `https://my.ippure.com/v1/info` 查询真实出口；仅作注释，不改变优选排名、当前结果或订阅。评分越高风险越高，缺失评分和 IPv6 显示未知，不换算成纯净百分比。
+
+首期支持 Linux/Android，需自行安装并校验官方 sing-box 1.14.7，将其放在服务的 PATH 中或设置 `EDGEPICK_SINGBOX=/absolute/path/sing-box` 后启动服务。不会自动下载执行核心。核心临时配置仅当前用户可读，加载后删除；保持节点及提供方 TLS 校验，不接受任意目标 URL，不使用环境代理，也不提供 direct 回退。Linux/Android 下服务异常退出时核心跟随退出。
+
+单并发、每项 10 秒、请求间隔 1 秒、整任务 300 秒、正文最多 64 KiB。每个端点都实际请求 API 核验出口，确认出口相同后才复用 6 小时评分缓存；首期缓存不减少出口核验请求。遇到 429 停止任务并遵守 Retry-After。保留最近 20 个任务和最多 200 条评分缓存；失败不删除旧成功记录。服务中断后可续测未完成项，已完成项不重复测试；原结果版本、HOST/UUID/path/SNI 或当前端口配置不一致时拒绝续测。凭据不写入任务记录或核心日志。
+
+CLI：`edgepick exit-risk start --profile official --run RUN_ID --endpoints 'https://192.0.2.1:443'`；查看 `edgepick exit-risk status`，取消 `edgepick exit-risk cancel`，恢复 `edgepick exit-risk resume --profile official --run RUN_ID --task TASK_ID`。公开 API 非任意 IP 批量风险接口，批量由本地受限任务实现。
 
 ## 配置备份
 

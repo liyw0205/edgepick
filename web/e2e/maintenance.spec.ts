@@ -88,7 +88,7 @@ test('health checks use saved revision, retain diagnostics and cancel', async ({
   await page.getByRole('button', { name: '取消健康检查' }).click()
   await expect(page.getByText('已取消', { exact: true })).toBeVisible()
   expect(calls).toBe(1)
-  await page.locator('summary').filter({ hasText: '探测统计' }).click()
+  await page.getByRole('button',{name:'探测统计',exact:true}).click()
   await expect(page.getByText('请求样本：2 次')).toBeVisible()
 })
 

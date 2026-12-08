@@ -501,12 +501,13 @@ func (m *Manager) complete(ctx context.Context, c config.Config, j Job, snapshot
 			}
 		}
 		m.edit(j.ID, func(job *Job) { job.Stage = "download" })
-		results, downloadReport, err = m.Downloader.Run(ctx, results, options.Download, func(report *model.DownloadReport) { m.edit(j.ID, func(job *Job) { job.Download = report }) })
+		results, downloadReport, err = m.Downloader.RunRanked(ctx, results, options.Download, options.SortMetric, func(report *model.DownloadReport) { m.edit(j.ID, func(job *Job) { job.Download = report }) })
 		if err != nil {
 			m.finish(j.ID, err, 0)
 			return
 		}
 	}
+	publicationCandidates := optimizer.DownloadCandidates(results, options.SortMetric, 1000)
 	results = optimizer.Rank(results, options.SortMetric, options.TopN, options.PerRegionLimit)
 	m.edit(j.ID, func(job *Job) {
 		job.Counts.Retained = len(results)
@@ -539,6 +540,10 @@ func (m *Manager) complete(ctx context.Context, c config.Config, j Job, snapshot
 	snapshot.Download = downloadReport
 	finishedProbe, _ := m.Get(j.ID)
 	snapshot.Counts, snapshot.Diagnostics = finishedProbe.Counts, finishedProbe.Progress.Diagnostics
+	if err = m.store.WriteJSON(filepath.Join("results", j.ProfileID, j.ID, "publication-candidates.json"), publicationCandidates); err != nil {
+		m.finish(j.ID, err, 0)
+		return
+	}
 	if err = m.publish(ctx, snapshot); err != nil {
 		m.finish(j.ID, err, 0)
 		return
@@ -645,6 +650,34 @@ func (m *Manager) Results(profile, runID string) (model.Snapshot, error) {
 	}
 	return snapshot, err
 }
+
+// PublicationResults keeps backups eligible until WS verification has finished.
+// Legacy snapshots without a candidate pool retain their original behavior.
+func (m *Manager) PublicationResults(profile, runID string) (model.Snapshot, error) {
+	snapshot, err := m.Results(profile, runID)
+	if err != nil {
+		return snapshot, err
+	}
+	var candidates []model.Result
+	err = m.store.ReadJSON(filepath.Join("results", profile, snapshot.RunID, "publication-candidates.json"), &candidates)
+	if errors.Is(err, os.ErrNotExist) {
+		return snapshot, nil
+	}
+	if err != nil {
+		return model.Snapshot{}, err
+	}
+	if len(candidates) == 0 || len(candidates) > 1000 {
+		return model.Snapshot{}, errors.New("invalid publication candidate pool")
+	}
+	for _, candidate := range candidates {
+		if !candidate.TraceVerified || snapshot.Download != nil && (candidate.Download == nil || candidate.Download.State != "passed") {
+			return model.Snapshot{}, errors.New("unverified publication candidate")
+		}
+	}
+	snapshot.Results = candidates
+	return snapshot, nil
+}
+
 func (m *Manager) History(profile string) []string {
 	if profile != "official" && profile != "relay" {
 		return []string{}

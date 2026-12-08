@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { failureName, sourceStates, sourceTime, sourceAge } from '../diagnostics'
-defineProps<{ reports: any[] }>()
+import ReportDialog from './ReportDialog.vue'
+defineProps<{ reports?: any[] }>()
 </script>
 <template>
-  <details v-if="reports?.length" class="diagnostics"><summary>来源检查记录</summary>
+  <ReportDialog v-if="reports?.length" title="来源检查记录">
     <dl v-for="report in reports" :key="report.sourceId" class="details">
       <div><dt>来源</dt><dd>{{report.sourceName || report.sourceId}}</dd></div>
       <div><dt>检查状态</dt><dd>{{sourceStates[report.status] || report.status}} · {{report.family?.toUpperCase()}} · {{report.cacheUsed ? '使用缓存' : '未使用缓存'}}</dd></div>
@@ -15,5 +16,5 @@ defineProps<{ reports: any[] }>()
       <div><dt>上游声明时间</dt><dd>{{sourceTime(report.declaredAt)}}</dd></div>
       <div v-if="report.failureCategory"><dt>检查问题</dt><dd class="danger">{{failureName(report.failureCategory)}}<span v-if="report.message"> · {{report.message}}</span></dd></div>
     </dl>
-  </details>
+  </ReportDialog>
 </template>

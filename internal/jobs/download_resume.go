@@ -73,8 +73,9 @@ func (m *Manager) saveDownloadCheckpoint(id string, snapshot model.Snapshot, pro
 	if !ok {
 		return errors.New("task not found")
 	}
-	// Keep the best 200 endpoints, the maximum supported download selection.
-	snapshot.Results = append([]model.Result{}, snapshot.Results[:min(len(snapshot.Results), 200)]...)
+	// Keep the same regional sampling policy for retries, not just the fastest region.
+	options := snapshot.Parameters.Optimization
+	snapshot.Results = optimizer.DownloadCandidates(snapshot.Results, options.SortMetric, 200)
 	for i := range snapshot.Results {
 		snapshot.Results[i].Download = nil
 	}

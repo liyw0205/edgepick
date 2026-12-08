@@ -244,6 +244,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	if s.healthAPI(w, r) {
 		return
 	}
+	if s.riskAPI(w, r) {
+		return
+	}
 	switch {
 	case r.URL.Path == "/api/auth/session" && r.Method == "GET":
 		session, _ := s.App.Auth.Check(sessionKey(r))

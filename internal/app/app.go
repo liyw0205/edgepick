@@ -21,6 +21,7 @@ import (
 	"github.com/liyw0205/edgepick/internal/maintenance"
 	"github.com/liyw0205/edgepick/internal/restart"
 	"github.com/liyw0205/edgepick/internal/retention"
+	"github.com/liyw0205/edgepick/internal/risk"
 	"github.com/liyw0205/edgepick/internal/scheduler"
 	"github.com/liyw0205/edgepick/internal/store"
 	"github.com/liyw0205/edgepick/internal/subscription"
@@ -42,6 +43,7 @@ type App struct {
 	Restart          *restart.Manager
 	Retention        *retention.Manager
 	Health           *health.Manager
+	Risk             *risk.Manager
 	backgroundCancel context.CancelFunc
 	backgroundWG     sync.WaitGroup
 	restoreMu        sync.Mutex
@@ -119,7 +121,7 @@ func open(dir, version string, runScheduler bool, target ...string) (*App, error
 	a.Updater.Maintenance = &a.Coordinator
 	a.Jobs.Maintenance = &a.Coordinator
 	a.Jobs.Blocked = a.Maintenance
-	a.Subscriptions, err = subscription.Open(s, a.Jobs.Results)
+	a.Subscriptions, err = subscription.Open(s, a.Jobs.PublicationResults)
 	if err != nil {
 		a.Jobs.Close()
 		return nil, err
@@ -135,6 +137,13 @@ func open(dir, version string, runScheduler bool, target ...string) (*App, error
 		return nil, err
 	}
 	a.Health.Blocked = a.Maintenance
+	a.Risk, err = risk.Open(s, a.Jobs, &a.Coordinator)
+	if err != nil {
+		a.Health.Close()
+		a.Jobs.Close()
+		return nil, err
+	}
+	a.Risk.Blocked = a.Maintenance
 	a.Updater.Begin = func() error {
 		if a.restoring.Load() || a.Restart.State().Busy() || a.Jobs.Active() != "" || a.Subscriptions.Busy() {
 			return errors.New("wait for optimization and subscription generation to finish before updating")
@@ -202,6 +211,7 @@ func (a *App) Close() error {
 	}
 	a.backgroundWG.Wait()
 	a.Health.Close()
+	a.Risk.Close()
 	a.Updater.Close()
 	a.Scheduler.Close()
 	a.Jobs.Close()

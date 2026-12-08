@@ -112,6 +112,8 @@ func run(args []string) error {
 		return dataCommand(dir, rest[1:])
 	case "maintenance":
 		return maintenanceCommand(dir, rest[1:])
+	case "exit-risk":
+		return riskCommand(dir, rest[1:])
 	case "service":
 		return serviceCommand(dir, rest[1:])
 	case "update":
@@ -187,6 +189,7 @@ func help() {
 	fmt.Println("维护: edgepick maintenance preview|apply --yes|health --profile official|status|cancel")
 	fmt.Println("历史复测: edgepick retest --profile relay --run ID --endpoints https://192.0.2.1:443,https://[2001:db8::1]:443\n结果筛选: results --run ID --family ipv4 --scheme https --port 443 --region HKG --metric tcpMeanMs --max-latency 100")
 	fmt.Println("下载续测: edgepick resume-download --profile official --run TASK_ID")
+	fmt.Println("出口风险: edgepick exit-risk start|resume|status|cancel --profile official --run RUN_ID")
 	fmt.Println("配置备份: edgepick backup list|create|upload|download|restore|delete\n  create --output PATH  创建并下载 ZIP\n  upload PATH           上传 ZIP；--restore --yes 可同时恢复\n  download ID --output PATH\n  restore|delete ID --yes")
 	fmt.Println("EdgePick " + version + "\n\nUsage: edgepick [--data-dir PATH] [--no-color] <command>\n\n  serve                 前台运行\n  start|stop|restart     后台服务管理\n  status                服务状态\n  data path|migrate     默认数据目录 / 迁移旧数据 --from PATH\n  service               Linux systemd available|status|install|enable|disable|remove\n  optimize              优选；--profile official|relay --publish --json\n  results               导出；--profile official|relay --format txt|csv|json\n  subscriptions         generate|urls ID；--base-url http://IP:19199\n  schedule              list|add|run|enable|disable|remove\n  update                check|install|status；--version TAG\n  config show|example   查看脱敏配置 / 默认模板\n  config set KEY VALUE  修改配置；VALUE 为 - 时读取标准输入\n  auth reset            重置管理 Token\n  version               版本信息\n\n无参数且有终端时进入中文菜单。默认端口 19199。Linux root 数据目录 /var/lib/edgepick，普通用户 $XDG_DATA_HOME/edgepick 或 ~/.local/share/edgepick；其他平台暂保留 $PWD/.cfip。")
 }

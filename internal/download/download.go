@@ -16,6 +16,7 @@ import (
 
 	"github.com/liyw0205/edgepick/internal/config"
 	"github.com/liyw0205/edgepick/internal/model"
+	"github.com/liyw0205/edgepick/internal/optimizer"
 	"github.com/liyw0205/edgepick/internal/probe"
 )
 
@@ -62,8 +63,12 @@ func (b *budget) finish(reserved, used int64) {
 	b.changed = make(chan struct{})
 }
 
-// Run measures only the best latency candidates. Untested endpoints cannot pass this stage.
+// Run measures distinct candidates across regions. Untested endpoints cannot pass.
 func (t Tester) Run(ctx context.Context, results []model.Result, settings config.DownloadOptions, progress func(*model.DownloadReport)) ([]model.Result, *model.DownloadReport, error) {
+	return t.RunRanked(ctx, results, settings, "tcpMeanMs", progress)
+}
+
+func (t Tester) RunRanked(ctx context.Context, results []model.Result, settings config.DownloadOptions, metric string, progress func(*model.DownloadReport)) ([]model.Result, *model.DownloadReport, error) {
 	if !settings.Enabled {
 		return results, nil, nil
 	}
@@ -71,12 +76,13 @@ func (t Tester) Run(ctx context.Context, results []model.Result, settings config
 		return nil, nil, err
 	}
 	o := settings.Effective()
+	candidates := optimizer.DownloadCandidates(results, metric, o.MaxCandidates)
 	builtin := settings.UsesBuiltin()
 	start := time.Now()
 	stageCtx, cancel := context.WithTimeout(ctx, time.Duration(o.TotalTimeoutSeconds)*time.Second)
 	defer cancel()
 	limits := &budget{remaining: int64(o.TotalMiB) * mib, changed: make(chan struct{})}
-	report := &model.DownloadReport{Stage: "preflight", Builtin: builtin, Eligible: len(results), Selected: min(len(results), o.MaxCandidates), NotTested: len(results), Items: []model.DownloadItem{}, Preflight: model.DownloadMeasurement{State: "running"}}
+	report := &model.DownloadReport{Stage: "preflight", Builtin: builtin, Eligible: len(results), Selected: len(candidates), NotTested: len(results), Items: []model.DownloadItem{}, Preflight: model.DownloadMeasurement{State: "running"}}
 	if builtin {
 		report.FileSizeMB = o.BuiltinSizeMB
 	}
@@ -134,7 +140,7 @@ func (t Tester) Run(ctx context.Context, results []model.Result, settings config
 		go func() {
 			defer wg.Done()
 			for index := range queue {
-				r := results[index]
+				r := candidates[index]
 				m := t.measure(stageCtx, &r.Candidate, o, limits, int64(o.MaxMiB)*mib, builtin)
 				done <- measured{index, r, m}
 			}
@@ -183,7 +189,7 @@ func (t Tester) Run(ctx context.Context, results []model.Result, settings config
 		}
 		select {
 		case enqueue <- next:
-			report.Active = append(report.Active, results[next].Key())
+			report.Active = append(report.Active, candidates[next].Key())
 			next++
 			active++
 			emit()

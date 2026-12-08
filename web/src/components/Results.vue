@@ -9,6 +9,7 @@ import { metricName } from '../metrics'
 import SourceReports from './SourceReports.vue'
 import ProbeDiagnostics from './ProbeDiagnostics.vue'
 import DownloadReport from './DownloadReport.vue'
+import ExitRisk from './ExitRisk.vue'
 const manualCopy = ref('')
 const props=defineProps<{profile:string,jobRevision:string}>()
 const query=new URLSearchParams(location.search)
@@ -61,6 +62,7 @@ onUnmounted(()=>{controller?.abort();controller=undefined})
   <SourceReports :reports="data.snapshot?.sourceReports"/>
   <ProbeDiagnostics :diagnostics="data.snapshot?.diagnostics" :counts="data.snapshot?.counts"/>
   <DownloadReport :report="data.snapshot?.download"/>
+  <ExitRisk v-if="data.snapshot" :profile="profile" :run="data.snapshot.runId" :endpoints="selected"/>
   <div v-if="data.items.length" class="table-scroll"><table>
     <thead><tr><th v-if="data.snapshot"><input type="checkbox" aria-label="选中本页端点" :checked="allSelected" :disabled="busy||starting" @change="selectPage"/></th><th>IP / 端口</th><th>地区</th><th>协议</th><th>TCP 延迟</th><th>首字节耗时</th><th>请求总耗时</th><th>下载吞吐</th><th>请求成功率</th><th>验证</th><th></th></tr></thead>
     <tbody><tr v-for="row in data.items" :key="key(row)"><td v-if="data.snapshot"><input v-model="selected" type="checkbox" :value="key(row)" :aria-label="`选中 ${key(row)}`" :disabled="busy||starting" @change="selectionRun=data.snapshot.runId"/></td><td class="mono ip-cell" :class="{ipv4:!row.ip.includes(':')}">{{endpoint(row)}}</td><td>{{row.region||'未知地区'}}</td><td>{{row.scheme.toUpperCase()}}</td><td class="numeric">{{row.tcpMeanMs.toFixed(2)}} ms</td><td class="numeric">{{row.ttfbMeanMs?.toFixed(2)??'未知'}} ms</td><td class="numeric">{{row.totalMeanMs?.toFixed(2)??'未知'}} ms</td><td class="numeric">{{row.download?.state==='passed'?row.download.mibps.toFixed(3)+' MiB/s':'未测试'}}</td><td>{{(100-row.lossPercent).toFixed(0)}}%</td><td>{{row.wsVerified?'WS + Trace':'Trace'}}</td><td><button class="icon-button" title="复制端点" @click="copy(endpoint(row))"><Copy :size="16"/></button></td></tr></tbody>
