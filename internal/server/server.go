@@ -48,7 +48,13 @@ func New(a *app.App, assets fs.FS) *Server {
 	s.handler = s.headers(mux)
 	return s
 }
-func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.handler.ServeHTTP(w, r) }
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if s.App.ShellMode && s.App.ListeningServer.Bind == "127.0.0.1" && r.Host != s.App.ListeningServer.Address() && !(s.App.ListeningServer.Port == 80 && r.Host == "127.0.0.1") {
+		fail(w, http.StatusForbidden, "host", "invalid local host")
+		return
+	}
+	s.handler.ServeHTTP(w, r)
+}
 func respond(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -204,6 +210,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	s.authResponse(w, r, key, session, err)
 }
 func (s *Server) api(w http.ResponseWriter, r *http.Request) {
+	if s.App.ShellMode && (strings.HasPrefix(r.URL.Path, "/api/service/") || strings.HasPrefix(r.URL.Path, "/api/update") || r.URL.Path == "/api/control/shutdown") {
+		fail(w, http.StatusForbidden, "shell", "请通过应用管理服务和更新")
+		return
+	}
 	if r.Method != "GET" && r.Method != "HEAD" {
 		s.writeMu.Lock()
 		defer s.writeMu.Unlock()
@@ -275,7 +285,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/api/status" && r.Method == "GET":
 		c := s.App.Config()
 		ipv4, ipv6 := probe.NetworkFamilies()
-		respond(w, 200, map[string]any{"version": s.App.Version, "instanceId": s.App.InstanceID, "startedAt": s.App.StartedAt, "configRevision": c.Revision, "bind": s.App.ListeningServer.Bind, "port": s.App.ListeningServer.Port, "configuredPort": c.Server.Port, "restartRequired": c.Server.Port != s.App.ListeningServer.Port || c.Server.Bind != s.App.ListeningServer.Bind, "activeProfile": c.Optimization.ActiveProfile, "setupRequired": s.App.Auth.NeedsSetup(), "dataDir": s.App.Store.Dir, "activeJob": s.App.Jobs.Active(), "ipv4RouteAvailable": ipv4, "ipv6RouteAvailable": ipv6})
+		respond(w, 200, map[string]any{"shellMode": s.App.ShellMode, "version": s.App.Version, "instanceId": s.App.InstanceID, "startedAt": s.App.StartedAt, "configRevision": c.Revision, "bind": s.App.ListeningServer.Bind, "port": s.App.ListeningServer.Port, "configuredPort": c.Server.Port, "restartRequired": c.Server.Port != s.App.ListeningServer.Port || c.Server.Bind != s.App.ListeningServer.Bind, "activeProfile": c.Optimization.ActiveProfile, "setupRequired": s.App.Auth.NeedsSetup(), "dataDir": s.App.Store.Dir, "activeJob": s.App.Jobs.Active(), "ipv4RouteAvailable": ipv4, "ipv6RouteAvailable": ipv6})
 	case r.URL.Path == "/api/config" && r.Method == "GET":
 		respond(w, 200, s.App.PublicConfig())
 	case r.URL.Path == "/api/config" && r.Method == "PATCH":

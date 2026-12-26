@@ -61,6 +61,94 @@ func TestSnapshotSortMetricControlsSubscriptionLimitAndProvenance(t *testing.T) 
 	}
 }
 
+func TestIndependentSubscriptionsSortOneSnapshot(t *testing.T) {
+	s, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var rows []model.Result
+	for i, speed := range []float64{0, 2, 16, 16, 0} {
+		r := model.Result{Candidate: model.Candidate{IP: netip.AddrFrom4([4]byte{192, 0, 2, byte(i + 1)}), Port: 443, Scheme: "https"}, TraceVerified: true,
+			TCPMeanMs: float64(i + 1), TTFBMeanMs: float64(5 - i), TotalMeanMs: float64(10 - i)}
+		if speed > 0 {
+			r.Download = &model.DownloadMeasurement{State: "passed", MiBps: speed}
+		}
+		rows = append(rows, r)
+	}
+	snapshot := model.Snapshot{RunID: "same-snapshot", SortMetric: "tcpMeanMs", Results: rows}
+	m, err := Open(s, func(profile, _ string) (model.Snapshot, error) {
+		if profile != "official" {
+			t.Fatal("unexpected source")
+		}
+		return snapshot, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := config.Default()
+	c.Edgetunnel.Host, c.Edgetunnel.UUID = "worker.example.net", "fixture"
+	c.Optimization.VerifyWSBeforePublish = false
+	for _, tc := range []struct {
+		metric string
+		order  []int
+	}{
+		{"inherit", []int{2, 3, 4, 1, 5}},
+		{"tcpMeanMs", []int{1, 2}},
+		{"ttfbMeanMs", []int{5, 4}},
+		{"totalMeanMs", []int{5, 4}},
+		{"downloadMiBps", []int{3, 4, 2, 1, 5}},
+	} {
+		item := m.List()[0]
+		item.ID, item.SortMetric = tc.metric, tc.metric
+		item.NameTemplate, item.NodeLimit = "{index}#{download}#{latency}", len(tc.order)
+		if _, err = m.Save(item, true); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = m.Generate(context.Background(), c, item.ID); err != nil {
+			t.Fatal(err)
+		}
+		nodes, _, err := m.Nodes(item.ID)
+		if err != nil || len(nodes) != len(tc.order) {
+			t.Fatalf("%s: got %d nodes, %v", tc.metric, len(nodes), err)
+		}
+		for i, want := range tc.order {
+			if nodes[i].Address != rows[want-1].IP.String() {
+				t.Fatalf("%s wrong node at %d", tc.metric, i)
+			}
+		}
+		if tc.metric == "downloadMiBps" {
+			if nodes[0].SortMetric != tc.metric || nodes[0].SortValue != nil || nodes[0].DownloadMiBps == nil || *nodes[0].DownloadMiBps != 16 || nodes[0].Name != "1#16.00MiB/s#3.00ms" {
+				t.Fatal("bandwidth measurement is missing or mislabeled as latency")
+			}
+			if nodes[3].DownloadMiBps != nil || nodes[3].SortValue != nil || nodes[3].Name != "4#未测速#1.00ms" {
+				t.Fatal("untested backup acquired a false measurement")
+			}
+		}
+	}
+	if err := ValidateSettings(m.Settings()); err != nil {
+		t.Fatal(err)
+	}
+	latency, _, err := m.Nodes("tcpMeanMs")
+	if err != nil || len(latency) != 2 || latency[0].SortValue == nil || *latency[0].SortValue != 1 || latency[1].DownloadMiBps == nil || *latency[1].DownloadMiBps != 2 {
+		t.Fatal("publishing another sort changed the latency subscription")
+	}
+	if rows[0].Download != nil || rows[1].Download == nil || rows[1].TCPMeanMs != 2 {
+		t.Fatal("subscription sorting mutated the shared snapshot")
+	}
+}
+
+func TestBandwidthUsesOnlyPassedMeasurements(t *testing.T) {
+	failed := model.Result{Download: &model.DownloadMeasurement{State: "failed", MiBps: 100}, TCPMeanMs: 1}
+	passed := model.Result{Download: &model.DownloadMeasurement{State: "passed", MiBps: 1}, TCPMeanMs: 10}
+	if downloadSpeed(failed) != nil || !subscriptionLess(passed, failed, bandwidthMetric, false) {
+		t.Fatal("failed measurements must not rank as valid bandwidth")
+	}
+	if !subscriptionLess(model.Result{TCPMeanMs: 1}, model.Result{TCPMeanMs: 5}, bandwidthMetric, false) {
+		t.Fatal("legacy results without downloads must fall back to TCP latency")
+	}
+}
+
 func TestMixedAndLegacyMetricsRequireExplicitChoiceAndPreservePublication(t *testing.T) {
 	s, err := store.Open(t.TempDir())
 	if err != nil {
@@ -110,8 +198,8 @@ func TestMixedAndLegacyMetricsRequireExplicitChoiceAndPreservePublication(t *tes
 		t.Fatal(err)
 	}
 	nodes, _, err := m.Nodes(item.ID)
-	if err != nil || len(nodes) != 1 || nodes[0].Port != 80 {
-		t.Fatalf("explicit legacy sorting/dedup: %+v %v", nodes, err)
+	if err != nil || len(nodes) != 2 || nodes[0].Port != 80 || nodes[1].Port != 8443 {
+		t.Fatalf("explicit legacy sorting/IP+scheme dedup: count=%d err=%v", len(nodes), err)
 	}
 	item = m.List()[0]
 	item.Scheme = "https"

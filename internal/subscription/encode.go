@@ -14,19 +14,20 @@ import (
 )
 
 type Node struct {
-	Name       string  `json:"name"`
-	Address    string  `json:"address"`
-	Port       int     `json:"port"`
-	UUID       string  `json:"uuid"`
-	TLS        bool    `json:"tls"`
-	ServerName string  `json:"serverName"`
-	Host       string  `json:"host"`
-	Path       string  `json:"path"`
-	Source     string  `json:"source,omitempty"`
-	Region     string  `json:"region,omitempty"`
-	Latency    float64 `json:"latencyMs"`
-	SortMetric string  `json:"sortMetric,omitempty"`
-	SortValue  float64 `json:"sortValueMs,omitempty"`
+	Name          string   `json:"name"`
+	Address       string   `json:"address"`
+	Port          int      `json:"port"`
+	UUID          string   `json:"uuid"`
+	TLS           bool     `json:"tls"`
+	ServerName    string   `json:"serverName"`
+	Host          string   `json:"host"`
+	Path          string   `json:"path"`
+	Source        string   `json:"source,omitempty"`
+	Region        string   `json:"region,omitempty"`
+	Latency       float64  `json:"latencyMs"`
+	SortMetric    string   `json:"sortMetric,omitempty"`
+	SortValue     float64  `json:"sortValueMs,omitempty"`
+	DownloadMiBps *float64 `json:"downloadMiBps,omitempty"`
 }
 
 func Format(value string) (string, error) {

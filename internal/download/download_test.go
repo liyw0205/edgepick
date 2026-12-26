@@ -217,7 +217,7 @@ func TestHTTPSIdentityHostSNIAndFixedIPv6Endpoint(t *testing.T) {
 	}
 }
 
-func TestSharedByteBudgetAndCandidateCap(t *testing.T) {
+func TestSharedByteBudgetKeepsUntested(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if preflight(w, r) {
 			return
@@ -233,7 +233,7 @@ func TestSharedByteBudgetAndCandidateCap(t *testing.T) {
 	}))
 	defer server.Close()
 	for _, workers := range []int{1, 4} {
-		_, report, err := fixtureTester(server).Run(context.Background(), rows(12), config.DownloadOptions{Enabled: true, URL: server.URL, Workers: workers, TotalMiB: 1, MaxMiB: 2, MaxCandidates: 8}, func(r *model.DownloadReport) {
+		got, report, err := fixtureTester(server).Run(context.Background(), rows(12), config.DownloadOptions{Enabled: true, URL: server.URL, Workers: workers, TotalMiB: 1, MaxMiB: 2, MaxCandidates: 8}, func(r *model.DownloadReport) {
 			r.Passed = 999
 			if len(r.Items) > 0 {
 				r.Items[0].State = "corrupt"
@@ -241,6 +241,9 @@ func TestSharedByteBudgetAndCandidateCap(t *testing.T) {
 		})
 		if err != nil || report.Bytes != mib || report.StopReason != "byte_budget" || len(report.Items) > 8 || report.Passed+report.Failed+report.NotTested+report.Cancelled != 12 {
 			t.Fatalf("workers=%d budget: %+v %v", workers, report, err)
+		}
+		if len(got) != 12 || report.NotTested < 4 || report.Passed+report.NotTested != len(got) {
+			t.Fatalf("byte_budget: retained=%d passed=%d untested=%d", len(got), report.Passed, report.NotTested)
 		}
 		var total int64 = report.Preflight.Bytes
 		for _, item := range report.Items {
@@ -253,11 +256,45 @@ func TestSharedByteBudgetAndCandidateCap(t *testing.T) {
 			t.Fatalf("bytes=%d sum=%d", report.Bytes, total)
 		}
 	}
-	server2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) }))
-	defer server2.Close()
-	got, report, err := fixtureTester(server2).Run(context.Background(), rows(10), config.DownloadOptions{Enabled: true, URL: server2.URL, MaxCandidates: 2}, nil)
-	if err != nil || len(got) != 2 || report.NotTested != 8 || report.StopReason != "candidate_limit" {
-		t.Fatalf("candidate cap: %+v %v", report, err)
+}
+
+func TestCandidateLimitKeepsUntestedAfterMeasured(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) }))
+	defer server.Close()
+	input := rows(10)
+	input[9].Colo = "FRA" // Regional sampling picks the slowest endpoint second.
+	got, report, err := fixtureTester(server).Run(context.Background(), input, config.DownloadOptions{Enabled: true, URL: server.URL, MaxCandidates: 2}, nil)
+	if err != nil || len(got) != 10 || report.Passed != 2 || report.Failed != 0 || report.NotTested != 8 || report.StopReason != "candidate_limit" {
+		t.Fatalf("candidate cap: retained=%d passed=%d failed=%d untested=%d err=%v", len(got), report.Passed, report.Failed, report.NotTested, err)
+	}
+	for i, n := range []int{0, 9, 1, 2, 3, 4, 5, 6, 7, 8} {
+		if got[i].Key() != input[n].Key() || (got[i].Download != nil) != (i < 2) || i < 2 && got[i].Download.State != "passed" {
+			t.Fatalf("incorrect endpoint or measurement at %d", i)
+		}
+	}
+}
+
+func TestMinimumRateOnlyFiltersMeasuredEndpoints(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !preflight(w, r) {
+			time.Sleep(20 * time.Millisecond)
+			_, _ = w.Write([]byte("slow"))
+		}
+	}))
+	defer server.Close()
+	input := rows(3)
+	for _, minimum := range []float64{0, 1} {
+		got, report, err := fixtureTester(server).Run(context.Background(), input, config.DownloadOptions{Enabled: true, URL: server.URL, MaxCandidates: 1, MinMiBps: minimum}, nil)
+		if err != nil || report.NotTested != 2 || report.StopReason != "candidate_limit" {
+			t.Fatalf("minimum=%v: %v", minimum, err)
+		}
+		if minimum == 0 {
+			if len(got) != 3 || got[0].Download == nil || report.Passed != 1 {
+				t.Fatal("default threshold removed a slow measurement")
+			}
+		} else if len(got) != 2 || report.Failed != 1 || report.Items[0].Category != "below_minimum" || got[0].Key() != input[1].Key() || got[1].Key() != input[2].Key() {
+			t.Fatal("expected only the two untested endpoints")
+		}
 	}
 }
 
@@ -331,9 +368,14 @@ func TestEndpointWindowAndTotalDeadline(t *testing.T) {
 		t.Fatalf("sample window: %+v %v", report, err)
 	}
 	started := time.Now()
-	_, report, err = fixtureTester(server).Run(context.Background(), rows(5), config.DownloadOptions{Enabled: true, URL: server.URL, TimeoutMs: 3000, TotalTimeoutSeconds: 1, Workers: 2}, nil)
-	if err != nil || report.StopReason != "time_budget" || time.Since(started) > 2*time.Second || report.NotTested != 5 || report.Cancelled != 0 {
-		t.Fatalf("task deadline: %+v %v", report, err)
+	got, report, err = fixtureTester(server).Run(context.Background(), rows(5), config.DownloadOptions{Enabled: true, URL: server.URL, TimeoutMs: 3000, TotalTimeoutSeconds: 1, Workers: 2}, nil)
+	if err != nil || len(got) != 5 || report.StopReason != "time_budget" || time.Since(started) > 2*time.Second || report.NotTested != 5 || report.Cancelled != 0 {
+		t.Fatalf("task deadline: retained=%d untested=%d stop=%s err=%v", len(got), report.NotTested, report.StopReason, err)
+	}
+	for _, r := range got {
+		if r.Download != nil {
+			t.Fatal("incomplete sample recorded as measured")
+		}
 	}
 }
 
@@ -451,7 +493,11 @@ func TestPreflightStopsOnRateLimitCancellationAndTotalDeadline(t *testing.T) {
 				return (&net.Dialer{}).DialContext(ctx, "tcp", server.Listener.Addr().String())
 			}}
 			got, report, err := tester.Run(ctx, rows(2), config.DownloadOptions{Enabled: true, URL: server.URL, TotalTimeoutSeconds: 1}, nil)
-			if len(got) != 0 || report.StopReason != reason || report.NotTested != 2 || len(report.Items) != 0 || calls.Load() != 1 || (reason == "cancelled") != errors.Is(err, context.Canceled) {
+			want := 2
+			if reason == "cancelled" {
+				want = 0
+			}
+			if len(got) != want || report.StopReason != reason || report.NotTested != 2 || len(report.Items) != 0 || calls.Load() != 1 || (reason == "cancelled") != errors.Is(err, context.Canceled) {
 				t.Fatalf("preflight stop: %+v err=%v calls=%d", report, err, calls.Load())
 			}
 		})

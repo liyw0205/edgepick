@@ -40,7 +40,7 @@ const checks = createReleaseCheck({
 const latestRelease = checks.latest
 let checkTimer: ReturnType<typeof setInterval> | undefined
 function syncChecks() {
-  const ready = state.value === 'ready' && !!status.value.instanceId
+  const ready = state.value === 'ready' && !!status.value.instanceId && !status.value.shellMode
   checks.configure(ready ? { instanceId: status.value.instanceId, version: status.value.version, channel: config.value?.update?.channel || 'auto', intervalHours: config.value?.update?.checkIntervalHours || 24 } : undefined)
   checks.setEnabled(ready && !document.hidden)
   if (ready && !document.hidden) void checks.refresh(false, '')
@@ -57,8 +57,10 @@ nav.push({id:'update',name:'程序更新',icon:RefreshCw})
 nav.push({id:'backups',name:'备份管理',icon:Archive})
 nav.push({id:'storage',name:'存储管理',icon:HardDrive})
 nav.push({id:'logs',name:'日志',icon:FileText})
-const title = computed(() => nav.find(n=>n.id===page.value)?.name || '概览')
-function restorePage(){const path=location.pathname.slice(1);if(nav.some(item=>item.id===path))page.value=path}
+const visibleNav = computed(() => status.value.shellMode ? nav.filter(n=>n.id!=='update') : nav)
+const title = computed(() => visibleNav.value.find(n=>n.id===page.value)?.name || '概览')
+function restorePage(){const path=location.pathname.slice(1);page.value=visibleNav.value.some(item=>item.id===path)?path:'overview'}
+watch(visibleNav, items => { if(!items.some(item=>item.id===page.value)) page.value='overview' })
 watch(page,value=>{if(state.value==='ready'&&location.pathname!=='/'+value){const url=new URL(location.href);url.pathname='/'+value;history.pushState(null,'',url)}})
 
 async function action(fn:()=>Promise<void>) {
@@ -131,13 +133,13 @@ onMounted(()=>{restorePage();window.addEventListener('popstate',restorePage);ini
     <div v-if="mobileNav" class="nav-scrim" @click="mobileNav=false"></div>
     <aside :class="['sidebar',{open:mobileNav}]">
       <div class="brand"><span class="brand-mark"><Activity :size="24"/></span><strong>EdgePick</strong><button class="icon-button mobile-only" title="关闭导航" @click="mobileNav=false"><X :size="20"/></button></div>
-      <nav aria-label="主导航"><button v-for="item in nav" :key="item.id" :class="{selected:page===item.id}" :aria-current="page===item.id?'page':undefined" @click="page=item.id;mobileNav=false;dismissToast()"><component :is="item.icon" :size="19"/>{{item.name}}</button></nav>
+      <nav aria-label="主导航"><button v-for="item in visibleNav" :key="item.id" :class="{selected:page===item.id}" :aria-current="page===item.id?'page':undefined" @click="page=item.id;mobileNav=false;dismissToast()"><component :is="item.icon" :size="19"/>{{item.name}}</button></nav>
       <div class="sidebar-bottom"><span class="status-dot"></span>服务运行中<small>{{status.version}}</small><button class="quiet" @click="logout" :disabled="busy"><LogOut :size="17"/>退出登录</button></div>
     </aside>
     <div class="workspace">
       <header class="topbar"><div class="row"><button class="icon-button mobile-only" title="打开导航" @click="mobileNav=true"><Menu :size="22"/></button><span>管理控制台</span></div><div class="row"><span class="port">:{{status.port}}</span><button class="icon-button" title="刷新" :disabled="busy" @click="action(refresh)"><RefreshCw :size="18"/></button></div></header>
       <main id="main" tabindex="-1" class="content">
-        <aside v-if="latestRelease?.available" class="release-reminder" aria-label="版本更新提醒"><span>发现 EdgePick {{latestRelease.latest}}<small class="muted">最近检测：{{new Date(latestRelease.checkedAt).toLocaleString()}}</small></span><button @click="page='update'"><RefreshCw :size="17"/>查看更新</button></aside>
+        <aside v-if="!status.shellMode && latestRelease?.available" class="release-reminder" aria-label="版本更新提醒"><span>发现 EdgePick {{latestRelease.latest}}<small class="muted">最近检测：{{new Date(latestRelease.checkedAt).toLocaleString()}}</small></span><button @click="page='update'"><RefreshCw :size="17"/>查看更新</button></aside>
         <div class="page-heading"><div><p class="eyebrow">EDGEPICK</p><h1>{{title}}</h1></div></div>
         <template v-if="page==='overview'">
           <div class="summary"><div><span>当前模式</span><strong>{{status.activeProfile==='official'?'官方优选':'中转优选'}}</strong></div><div><span>监听端口</span><strong>{{status.port}}</strong></div><div><span>运行版本</span><strong>{{status.version}}</strong></div></div>
@@ -152,15 +154,18 @@ onMounted(()=>{restorePage();window.addEventListener('popstate',restorePage);ini
         <Schedules v-if="page==='schedules'"/>
         <Backups v-if="page==='backups'&&config" :config="config" @restored="restored"/>
         <Storage v-if="page==='storage'"/>
-        <Update v-if="page==='update'&&config" :config="config" :current-version="status.version" :current-instance-id="status.instanceId" :checks="checks" @updated="config=$event"/>
+        <Update v-if="!status.shellMode&&page==='update'&&config" :config="config" :current-version="status.version" :current-instance-id="status.instanceId" :checks="checks" @updated="config=$event"/>
         <Logs v-if="page==='logs'" :jobs="jobs" @updated="config=$event"/>
         <form v-if="page==='settings'&&config" @submit.prevent="saveConfig">
           <section class="section"><h2>edgetunnel</h2><div class="form-grid"><label>HOST<input v-model="config.edgetunnel.host" placeholder="worker.example.com" spellcheck="false"/></label><label>UUID<span class="input-action"><input v-model="uuid" type="password" :placeholder="config.uuidConfigured?'已配置，留空保留':'尚未配置'" autocomplete="new-password"/><KeyRound :size="18"/></span></label><label>WebSocket 路径<input v-model="config.edgetunnel.wsPath" spellcheck="false"/></label></div><label class="check"><input v-model="clearUUID" type="checkbox"/>清除已保存的 UUID</label>
             <details><summary>高级 TLS 设置</summary><label>服务器名称 (SNI)<input v-model="config.edgetunnel.serverName" :placeholder="config.edgetunnel.host || '默认使用 HOST'" spellcheck="false"/></label></details>
           </section>
-          <section class="section"><h2>服务监听</h2><div class="form-grid"><label>监听 IP<input v-model="config.server.bind"/></label><label>端口<input v-model.number="config.server.port" type="number" min="1" max="65535" required/></label></div></section>
-          <ServiceSettings :data-dir="status.dataDir"/>
-          <ListenerRestart :revision="config.revision" @reconnected="refresh"/>
+          <section v-if="status.shellMode" class="section"><h2>服务监听</h2><p>仅本机可访问。请在应用控制台修改端口并重启服务。</p></section>
+          <template v-else>
+            <section class="section"><h2>服务监听</h2><p class="muted">默认只允许本机访问。需要局域网或全局访问时再切换为 0.0.0.0。</p><div class="form-grid"><label>监听范围<select v-model="config.server.bind"><option value="127.0.0.1">仅本机（127.0.0.1）</option><option value="0.0.0.0">局域网 / 全局（0.0.0.0）</option></select></label><label>端口<input v-model.number="config.server.port" type="number" min="1" max="65535" required/></label></div></section>
+            <ServiceSettings :data-dir="status.dataDir"/>
+            <ListenerRestart :revision="config.revision" @reconnected="refresh"/>
+          </template>
           <HealthChecks :config="config"/>
           <div class="form-actions"><button class="primary" type="submit" :disabled="busy"><Save :size="18"/>{{busy?'保存中':'保存配置'}}</button></div>
         </form>

@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ChevronDown, Globe, Play, Save, SlidersHorizontal, Square } from '@lucide/vue'
+import { ChevronDown, Globe, MapPinned, Play, Save, SlidersHorizontal, Square } from '@lucide/vue'
 import { api } from '../api'
 import { notify, reportError } from '../feedback'
 import { jobState } from '../jobState'
 import { fillDownloadDefaults } from '../downloadSettings'
 import PublicationResult from './PublicationResult.vue'
 import DownloadSettings from './DownloadSettings.vue'
+import EditorDialog from './EditorDialog.vue'
 
 const props=defineProps<{config:any,jobs:any[]}>()
 const emit=defineEmits<{updated:[config:any]}>()
@@ -14,9 +15,15 @@ const busy=ref(false)
 const profile=ref(props.config.optimization.activeProfile)
 const current=computed(()=>props.config.profiles[profile.value])
 const regions=ref<string[]>([])
+const regionDialog=ref(false), regionMode=ref<'include'|'exclude'>('exclude'), regionQuery=ref(''), regionDraft=ref<string[]>([])
 watch(()=>props.config.optimization,value=>{value.download=fillDownloadDefaults(value.download??{})},{immediate:true})
 watch(current, value=>{value.includeRegions??=[];value.excludeRegions??=[];value.maxLatencyMs??=0},{immediate:true})
-async function loadRegions(event:Event){if((event.target as HTMLDetailsElement).open&&!regions.value.length){try{regions.value=(await api('regions')).items}catch(e){reportError(e)}}}
+async function ensureRegions(){if(regions.value.length)return;try{regions.value=(await api('regions')).items}catch(e){reportError(e)}}
+const filteredRegions=computed(()=>regions.value.filter(name=>name.toLowerCase().includes(regionQuery.value.trim().toLowerCase())))
+function openRegionDialog(mode:'include'|'exclude'){regionMode.value=mode;regionQuery.value='';regionDraft.value=[...(mode==='include'?current.value.includeRegions:current.value.excludeRegions)];regionDialog.value=true;void ensureRegions()}
+function applyRegions(){current.value[regionMode.value==='include'?'includeRegions':'excludeRegions']=[...regionDraft.value];regionDialog.value=false}
+function selectAllRegions(){regionDraft.value=[...filteredRegions.value]}
+function clearRegionDraft(){regionDraft.value=[]}
 const running=computed(()=>props.jobs.find(j=>j.state==='running'))
 const httpsPorts=[443,2053,2083,2087,2096,8443],httpPorts=[80,8080,8880,2052,2082,2086,2095]
 const custom=ref(''),customScheme=ref('https')
@@ -54,11 +61,11 @@ function addPort(){const port=Number(custom.value);if(!Number.isInteger(port)||p
         <details class="advanced"><summary>高级参数</summary><div class="form-grid"><label>连接超时 (ms)<input v-model.number="config.optimization.connectTimeoutMs" type="number" min="100" max="60000" required/></label><label>单次探测超时 (ms)<input v-model.number="config.optimization.probeTimeoutMs" type="number" min="100" max="120000" required/></label><label>允许失败率 (%)<input v-model.number="config.optimization.maxLossPercent" type="number" min="0" max="99" required/></label><label>每地址族候选上限<input v-model.number="config.optimization.candidateLimitPerFamily" type="number" min="1" max="65536" required/></label><label>来源缓存最大年龄（小时，0 不限）<input v-model.number="config.optimization.sourceCacheMaxAgeHours" type="number" min="0" max="87600" step="1" required/></label></div></details>
         </div>
       </details>
-      <details class="config-fold" @toggle="loadRegions">
+      <details class="config-fold" @toggle="ensureRegions">
         <summary><Globe :size="18"/><strong>地区与延迟筛选</strong><small>{{current.includeRegions.length?current.includeRegions.length+' 个指定地区':'全部地区'}}</small><ChevronDown class="chevron" :size="16"/></summary>
         <div class="fold-body form-grid">
-          <label>包含地区<select v-model="current.includeRegions" multiple size="6"><option v-for="name in [...new Set([...regions,...current.includeRegions])]" :key="name" :value="name">{{name}}</option></select></label>
-          <label>排除地区<select v-model="current.excludeRegions" multiple size="6"><option v-for="name in [...new Set([...regions,...current.excludeRegions])]" :key="name" :value="name">{{name}}</option></select></label>
+          <button type="button" class="region-filter-card" @click="openRegionDialog('include')"><span class="region-icon include"><MapPinned :size="19"/></span><span class="region-copy"><strong>包含地区</strong><small>{{current.includeRegions.length?'已选 '+current.includeRegions.length+' 个':'不限制地区'}}</small></span><span class="region-count">{{current.includeRegions.length||'—'}}</span><span class="region-arrow">编辑</span></button>
+          <button type="button" class="region-filter-card" @click="openRegionDialog('exclude')"><span class="region-icon exclude"><MapPinned :size="19"/></span><span class="region-copy"><strong>排除地区</strong><small>{{current.excludeRegions.length?'已排除 '+current.excludeRegions.length+' 个':'暂不排除'}}</small></span><span class="region-count">{{current.excludeRegions.length||'—'}}</span><span class="region-arrow">编辑</span></button>
           <label>所选指标延迟上限（ms，0 不限）<input v-model.number="current.maxLatencyMs" type="number" min="0" max="120000" step="any" required/></label>
           <button type="button" @click="current.includeRegions=[];current.excludeRegions=[];current.maxLatencyMs=0">清除质量筛选</button>
         </div>
@@ -68,6 +75,12 @@ function addPort(){const port=Number(custom.value);if(!Number.isInteger(port)||p
       <div class="form-actions row"><button type="button" @click="execute(false)"><Save :size="17"/>保存配置</button><button class="primary" type="submit"><Play :size="17"/>开始优选</button></div>
     </fieldset>
   </form>
+  <EditorDialog v-if="regionDialog" :title="(regionMode==='include'?'包含':'排除')+'地区'" wide @close="regionDialog=false">
+    <p class="muted">按区域批量选择，优选源的同名地区会共用一个筛选项。</p>
+    <div class="region-dialog-tools"><input v-model="regionQuery" placeholder="搜索地区" aria-label="搜索地区"/><div class="row tools"><button type="button" class="soft-action" @click="selectAllRegions">全选当前结果</button><button type="button" class="soft-action" @click="clearRegionDraft">清空选择</button></div></div>
+    <div class="region-picker" role="group" :aria-label="regionMode==='include'?'包含地区':'排除地区'"><label v-for="name in filteredRegions" :key="name" class="check"><input v-model="regionDraft" type="checkbox" :value="name"/> {{name}}</label></div>
+    <div class="form-actions row"><button type="button" @click="regionDialog=false">取消</button><button type="button" class="primary" @click="applyRegions">应用选择（{{regionDraft.length}}）</button></div>
+  </EditorDialog>
   <section class="section">
     <div class="section-title"><h2>优选任务</h2><button v-if="running" class="danger" @click="cancel"><Square :size="16"/>取消任务</button></div>
     <p v-if="jobs.length===0" class="empty">暂无优选任务</p>

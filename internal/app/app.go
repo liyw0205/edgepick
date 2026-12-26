@@ -54,19 +54,31 @@ type App struct {
 	Version          string
 	StartedAt        time.Time
 	ListeningServer  config.Server
+	ShellMode        bool
 	Shutdown         chan struct{}
 	shutdownOnce     sync.Once
 }
 
 func Open(dir, version string, target ...string) (*App, error) {
-	return open(dir, version, true, target...)
+	return open(dir, version, true, 0, "", target...)
+}
+
+// OpenShell pins the listener before any background work can observe the config.
+func OpenShell(dir, version string, port int, bind string, target ...string) (*App, error) {
+	if port < 1 || port > 65535 {
+		return nil, errors.New("invalid shell port")
+	}
+	if bind != "127.0.0.1" && bind != "0.0.0.0" {
+		return nil, errors.New("invalid shell bind")
+	}
+	return open(dir, version, true, port, bind, target...)
 }
 
 // OpenIdle shares configuration validation without starting background schedules.
 func OpenIdle(dir, version string, target ...string) (*App, error) {
-	return open(dir, version, false, target...)
+	return open(dir, version, false, 0, "", target...)
 }
-func open(dir, version string, runScheduler bool, target ...string) (*App, error) {
+func open(dir, version string, runScheduler bool, shellPort int, shellBind string, target ...string) (*App, error) {
 	s, err := store.Open(dir)
 	if err != nil {
 		return nil, err
@@ -83,6 +95,9 @@ func open(dir, version string, runScheduler bool, target ...string) (*App, error
 	c, err := config.Load(s)
 	if err != nil {
 		return nil, err
+	}
+	if shellPort != 0 {
+		c.Server = config.Server{Bind: shellBind, Port: shellPort}
 	}
 	keyBytes, err := os.ReadFile(s.Path("control.key"))
 	key := string(keyBytes)
@@ -106,6 +121,7 @@ func open(dir, version string, runScheduler bool, target ...string) (*App, error
 	}
 	a := &App{Store: s, Auth: authManager, Jobs: jobManager, config: c, ControlKey: key, InstanceID: store.Secret(), Version: version, StartedAt: time.Now(), Shutdown: make(chan struct{})}
 	a.ListeningServer = c.Server
+	a.ShellMode = shellPort != 0
 	a.Restart = restart.New(s, &a.Coordinator)
 	a.Backups = backup.New(s)
 	targetName := ""
@@ -309,6 +325,9 @@ func (a *App) PatchConfig(patch map[string]any) (config.Config, bool, error) {
 		return config.Config{}, false, err
 	}
 	next.Revision = a.config.Revision + 1
+	if a.ShellMode && next.Server != a.ListeningServer {
+		return config.Config{}, false, errors.New("请从应用控制台修改监听端口")
+	}
 	if err = next.Validate(); err != nil {
 		return config.Config{}, false, err
 	}

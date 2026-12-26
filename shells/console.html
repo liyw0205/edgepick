@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>EdgePick</title>
+<style>
+*{box-sizing:border-box} [hidden]{display:none!important}
+body{margin:0;color:#102b46;background:linear-gradient(135deg,#102b46 0%,#174b60 48%,#e7f2ef 48%,#f6faf8 100%);font:15px/1.5 'Segoe UI',system-ui,sans-serif;height:100vh;display:flex;flex-direction:column}
+header,nav,.row,.brand{display:flex;align-items:center}header,nav{background:rgba(255,255,255,.96);padding:0 5%}header,.row{justify-content:space-between}header{padding-top:14px;padding-bottom:8px;box-shadow:0 1px 0 #b8c8d555}
+.brand{font-size:21px;letter-spacing:-.7px}svg{margin-right:8px}#state{color:#536a7c;font-weight:600;font-size:14px}#state:before{content:'';display:inline-block;background:currentColor;width:8px;height:8px;border-radius:50%;margin-right:7px}#state[data-state=running]{color:#087168}#state[data-state=error],#error{color:#ad3036}
+button,input{font:inherit;color:inherit;border:1px solid #b8c8d5;border-radius:7px;padding:9px 16px;background:white}button{cursor:pointer;font-weight:600;min-height:44px}button:disabled{opacity:.47;cursor:default}button:enabled:hover{background:#e4f1f2}button:focus-visible,input:focus{outline:3px solid #49a8df;outline-offset:2px}nav{border-bottom:1px solid #cfdae3}nav button,#clear{background:none;border:none;color:#536a7c;font-size:14px;padding:8px 0}nav button{margin-right:22px;border-radius:0;border-bottom:3px solid transparent}nav button[aria-pressed=true]{color:#087168;border-color:currentColor}#open{margin:0 0 0 auto}
+main,#viewport{flex:1;overflow:auto}section{width:90%;max-width:860px;margin:clamp(20px,5vh,54px) auto;background:rgba(255,255,255,.97);border-radius:18px;padding:clamp(24px,4vw,48px);box-shadow:0 18px 60px #08283c4a}label,h2{display:block;font-size:16px;font-weight:600;margin:0}.address{font:clamp(19px,4vw,30px)/1.4 Consolas,monospace;margin:12px 0 8px;display:flex;align-items:center;gap:8px}.address input{padding:5px 6px;width:6.1ch;text-align:center;border-color:#7a98ad}.scope-switch{display:inline-flex;vertical-align:middle;gap:3px;padding:4px;border:1px solid #c9d6dd;border-radius:12px;background:#eef4f5;font:600 14px/1.3 'Segoe UI',system-ui,sans-serif}.scope-switch button{min-height:36px;padding:6px 10px;border:0;border-radius:8px;background:transparent;box-shadow:none;color:#536a7c;font-size:14px}.scope-switch button[aria-pressed=true]{background:#087168;color:white;box-shadow:0 3px 9px #08716845}.scope-switch button:disabled{opacity:.55}.address>span{font:inherit}.autostart{display:flex;align-items:center;gap:10px;margin:12px 0 4px;color:#536a7c;font-size:14px}.autostart input{width:20px;height:20px;min-height:0;accent-color:#087168}.autostart strong{color:#153552;font-weight:600}p{margin:0 0 20px;color:#536a7c;font-size:14px;overflow-wrap:anywhere}#primary{color:white;background:#087168;border-color:#087168;margin-right:8px}#primary:hover:enabled{background:#04574f}#stop{border-color:#e4bdaf;color:#9a4935}#error{margin-top:12px}hr{border:0;border-top:1px solid #cfdae3;margin:26px 0 10px}pre{margin:4px 0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.65 Consolas,monospace;color:#e0edf9;background:#102b46;border-radius:12px;padding:16px;height:clamp(165px,34vh,480px);box-shadow:inset 0 0 0 1px #ffffff18}
+@media(max-height:480px){header{display:none}section{margin:14px auto;padding:20px}}
+</style>
+</head>
+<body>
+<header><strong class="brand"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#087168"/><path d="M4 17h6l4-10 5 18 3-8h6" fill="none" stroke="white" stroke-width="2.3" stroke-linejoin="round"/></svg>EdgePick</strong><span id="state" role="status">正在连接</span></header>
+<nav aria-label="本机服务"><button id="home" aria-pressed="true">控制台</button><button id="manage" aria-pressed="false" disabled>管理页面</button><button id="open" disabled>浏览器打开 ↗</button></nav>
+<main id="panel"><section>
+<label for="port">本机监听端口</label>
+<div class="address"><span class="scope-switch" id="bind" role="group" aria-label="监听范围"><button type="button" data-bind="127.0.0.1" aria-pressed="true">本机</button><button type="button" data-bind="0.0.0.0" aria-pressed="false">全局</button></span><span>:</span><input id="port" inputmode="numeric" maxlength="5" required pattern="[0-9]{1,5}" disabled></div>
+<p id="hint">仅本机可访问。</p>
+<label class="autostart"><input id="autostart" type="checkbox" disabled><span><strong>打开应用时自动启动服务</strong><br>下次进入应用时沿用当前端口和监听范围</span></label>
+<button id="primary" disabled>启动服务</button><button id="stop" disabled>停止服务</button>
+<p id="error" role="alert"></p>
+<hr><div class="row"><h2>服务日志</h2><button id="clear" disabled>清空日志</button></div>
+<pre id="logs" tabindex="0">暂无日志</pre>
+</section></main>
+<div id="viewport" hidden></div>
+<script>
+'use strict';
+const el=id=>document.getElementById(id);
+const bridge=window.EdgePick || (window.chrome && window.chrome.webview);
+const names={stopped:'已停止',starting:'正在启动',running:'运行中',stopping:'正在停止',error:'启动或运行失败'};
+const port=el('port'), bind=el('bind'), autostart=el('autostart'), logs=el('logs'), view=el('viewport');
+let running=false, lastPort, lastRect='';
+function send(type,fields={}) { if(bridge) bridge.postMessage(JSON.stringify({type,...fields})); }
+function bounds(){
+  const {x,y,width,height}=view.getBoundingClientRect();
+  const rect={visible:!view.hidden && width>0 && height>0,x,y,width,height,scale:window.devicePixelRatio||1};
+  const key=JSON.stringify(rect);
+  if(lastRect!==key){lastRect=key;send('page',rect)}
+}
+function tab(show){
+  view.hidden=!show; el('panel').hidden=show;
+  el('home').setAttribute('aria-pressed',String(!show));
+  el('manage').setAttribute('aria-pressed',String(show));
+  bounds();
+}
+window.edgeUpdate=s=>{
+  running=s.state==='running' && !!s.url;
+  const busy=s.state==='starting'||s.state==='stopping';
+  el('state').textContent=names[s.state];el('state').dataset.state=s.state;
+  if(lastPort!==s.port){lastPort=s.port;port.value=s.port}
+  const activeBind=s.bind||'127.0.0.1'; bind.dataset.value=activeBind; for(const b of bind.querySelectorAll('button')){b.setAttribute('aria-pressed',String(b.dataset.bind===activeBind));b.disabled=busy}
+  autostart.checked=!!s.autostart; autostart.disabled=busy;
+  port.disabled=el('primary').disabled=busy;
+  el('manage').disabled=el('open').disabled=el('stop').disabled=!running;
+  el('primary').textContent=running?'重启服务':'启动服务';
+  el('hint').textContent=running?'当前地址：'+s.url+'　修改端口后请重启服务。':'仅本机可访问。启动后可进入管理页面。';
+  el('error').textContent=s.error||'';
+  el('clear').disabled=!s.logs.length;
+  const follow=logs.scrollTop+logs.clientHeight>=logs.scrollHeight-12;
+  logs.textContent=s.logs.join('\n')||'暂无日志';
+  if(follow) logs.scrollTop=logs.scrollHeight;
+  if(!running && !view.hidden) tab(false);
+};
+el('primary').onclick=()=>{
+  const n=Number(port.value);
+  if(!port.validity.valid||n<1||n>65535){el('error').textContent='请输入 1 至 65535 之间的整数端口。';port.focus();return}
+  port.value=n;send(running?'restart':'start',{port:n,bind:bind.dataset.value||'127.0.0.1'});
+};
+bind.onclick=e=>{const b=e.target.closest('button[data-bind]');if(!b||b.disabled)return;bind.dataset.value=b.dataset.bind;for(const item of bind.querySelectorAll('button'))item.setAttribute('aria-pressed',String(item===b));};
+autostart.onchange=()=>send('autostart',{enabled:autostart.checked});
+for(const id of ['stop','clear','open']) el(id).onclick=()=>send(id);
+el('home').onclick=()=>tab(false);el('manage').onclick=()=>tab(true);
+window.addEventListener('resize',bounds);
+if(window.ResizeObserver)new ResizeObserver(bounds).observe(view);
+send('ready');
+</script>
+</body></html>

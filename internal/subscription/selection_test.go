@@ -48,7 +48,7 @@ func TestRegionalQuotaAfterDownloadAndWSAllowsBackups(t *testing.T) {
 	p.SourceIDs, p.HTTPPorts, p.HTTPSPorts = []string{"local"}, []int{80}, nil
 	c.Profiles["relay"] = p
 	c.Optimization.PerRegionLimit = 10
-	c.Optimization.Download = config.DownloadOptions{Enabled: true, URL: fixture.URL, MaxCandidates: 20}
+	c.Optimization.Download = config.DownloadOptions{Enabled: true, URL: fixture.URL, MaxCandidates: 5}
 	started, err := j.Start(c, "relay")
 	if err != nil {
 		t.Fatal(err)
@@ -65,7 +65,7 @@ func TestRegionalQuotaAfterDownloadAndWSAllowsBackups(t *testing.T) {
 		t.Fatalf("job: %+v", started)
 	}
 	snapshot, err := j.Results("relay", "")
-	if err != nil || len(snapshot.Results) != 10 || snapshot.Download.Passed != 20 {
+	if err != nil || len(snapshot.Results) != 10 || snapshot.Download.Passed != 5 || snapshot.Download.NotTested != 15 {
 		t.Fatalf("snapshot: %+v %v", snapshot, err)
 	}
 	m, err := Open(s, j.PublicationResults)
@@ -101,7 +101,7 @@ func TestRegionalQuotaAfterDownloadAndWSAllowsBackups(t *testing.T) {
 	}
 }
 
-func TestDuplicateSchemesDoNotConsumeRegionalSlots(t *testing.T) {
+func TestDistinctSchemesCanShareAnIP(t *testing.T) {
 	s, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -125,6 +125,13 @@ func TestDuplicateSchemesDoNotConsumeRegionalSlots(t *testing.T) {
 	m.Verify = func(context.Context, model.Candidate, config.Optimization, config.Edgetunnel) error { return nil }
 	pub, err := m.Generate(context.Background(), c, "official")
 	if err != nil || pub.NodeCount != 5 {
-		t.Fatalf("duplicate schemes consumed quota: %+v %v", pub, err)
+		t.Fatalf("unexpected regional quota: %d %v", pub.NodeCount, err)
+	}
+	var saved Publication
+	if err := s.ReadJSON("subscriptions/official/"+pub.CurrentRevision+".json", &saved); err != nil {
+		t.Fatal(err)
+	}
+	if len(saved.Nodes) != 5 || saved.Nodes[0].Address != saved.Nodes[1].Address || saved.Nodes[0].TLS == saved.Nodes[1].TLS {
+		t.Fatal("distinct schemes on the fastest IP were not retained")
 	}
 }

@@ -63,7 +63,7 @@ func (b *budget) finish(reserved, used int64) {
 	b.changed = make(chan struct{})
 }
 
-// Run measures distinct candidates across regions. Untested endpoints cannot pass.
+// Run measures distinct candidates across regions, keeping untested backups.
 func (t Tester) Run(ctx context.Context, results []model.Result, settings config.DownloadOptions, progress func(*model.DownloadReport)) ([]model.Result, *model.DownloadReport, error) {
 	return t.RunRanked(ctx, results, settings, "tcpMeanMs", progress)
 }
@@ -110,17 +110,14 @@ func (t Tester) RunRanked(ctx context.Context, results []model.Result, settings 
 			emit()
 			return nil, report, ctx.Err()
 		}
-		if report.Preflight.Category == "rate_limited" {
+		if report.Preflight.Category == "rate_limited" || stageCtx.Err() != nil {
 			report.StopReason = "rate_limited"
+			if stageCtx.Err() != nil {
+				report.StopReason = "time_budget"
+			}
 			report.Stage = "done"
 			emit()
-			return nil, report, nil
-		}
-		if stageCtx.Err() != nil {
-			report.StopReason = "time_budget"
-			report.Stage = "done"
-			emit()
-			return nil, report, nil
+			return rankedResults(results, report.Items, metric), report, nil
 		}
 	}
 	report.Stage = "candidates"
@@ -128,8 +125,7 @@ func (t Tester) RunRanked(ctx context.Context, results []model.Result, settings 
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	type measured struct {
-		index       int
-		result      model.Result
+		endpoint    string
 		measurement model.DownloadMeasurement
 	}
 	queue := make(chan int)
@@ -142,16 +138,15 @@ func (t Tester) RunRanked(ctx context.Context, results []model.Result, settings 
 			for index := range queue {
 				r := candidates[index]
 				m := t.measure(stageCtx, &r.Candidate, o, limits, int64(o.MaxMiB)*mib, builtin)
-				done <- measured{index, r, m}
+				done <- measured{r.Key(), m}
 			}
 		}()
 	}
 	next, active, consecutiveRateLimits := 0, 0, 0
-	passed := map[int]model.Result{}
 	stop := ""
-	record := func(index int, result model.Result, m model.DownloadMeasurement) {
+	record := func(endpoint string, m model.DownloadMeasurement) {
 		for i, key := range report.Active {
-			if key == result.Key() {
+			if key == endpoint {
 				report.Active = append(report.Active[:i], report.Active[i+1:]...)
 				break
 			}
@@ -164,13 +159,11 @@ func (t Tester) RunRanked(ctx context.Context, results []model.Result, settings 
 				m.StopReason = "time_budget"
 			}
 		}
-		report.Items = append(report.Items, model.DownloadItem{Endpoint: result.Key(), DownloadMeasurement: m})
+		report.Items = append(report.Items, model.DownloadItem{Endpoint: endpoint, DownloadMeasurement: m})
 		switch m.State {
 		case "passed":
 			report.Passed++
 			report.NotTested--
-			result.Download = &m
-			passed[index] = result
 		case "failed":
 			report.Failed++
 			report.NotTested--
@@ -197,7 +190,7 @@ func (t Tester) RunRanked(ctx context.Context, results []model.Result, settings 
 			emit()
 		case item := <-done:
 			active--
-			record(item.index, item.result, item.measurement)
+			record(item.endpoint, item.measurement)
 			if item.measurement.Category == "rate_limited" {
 				consecutiveRateLimits++
 			} else {
@@ -223,7 +216,7 @@ func (t Tester) RunRanked(ctx context.Context, results []model.Result, settings 
 			for active > 0 {
 				item := <-done
 				active--
-				record(item.index, item.result, item.measurement)
+				record(item.endpoint, item.measurement)
 			}
 		}
 		if stop != "" && active == 0 {
@@ -238,7 +231,7 @@ func (t Tester) RunRanked(ctx context.Context, results []model.Result, settings 
 			stop = "cancelled"
 		}
 	}
-	if stop == "" && report.Passed == 0 {
+	if stop == "" && report.Passed == 0 && report.NotTested == 0 {
 		stop = "no_endpoint_passed"
 	}
 	if stop == "" && report.Selected < len(results) {
@@ -247,17 +240,31 @@ func (t Tester) RunRanked(ctx context.Context, results []model.Result, settings 
 	report.StopReason = stop
 	report.Stage = "done"
 	sort.Slice(report.Items, func(i, j int) bool { return report.Items[i].Endpoint < report.Items[j].Endpoint })
-	out := make([]model.Result, 0, len(passed))
-	for i := 0; i < report.Selected; i++ {
-		if r, ok := passed[i]; ok {
-			out = append(out, r)
-		}
-	}
 	emit()
 	if ctx.Err() != nil {
 		return nil, report, ctx.Err()
 	}
-	return out, report, nil
+	return rankedResults(results, report.Items, metric), report, nil
+}
+
+// Only a completed failure (including below_minimum) removes an endpoint.
+// Unscheduled and budget-interrupted probes remain unmeasured, not failed.
+func rankedResults(results []model.Result, items []model.DownloadItem, metric string) []model.Result {
+	measured := make(map[string]*model.DownloadMeasurement, len(items))
+	for _, item := range items {
+		if item.State == "passed" || item.State == "failed" {
+			measured[item.Endpoint] = &item.DownloadMeasurement
+		}
+	}
+	out := make([]model.Result, 0, len(results))
+	for _, r := range results {
+		r.Download = measured[r.Key()]
+		if r.Download == nil || r.Download.State == "passed" {
+			out = append(out, r)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return optimizer.Less(out[i], out[j], metric) })
+	return out
 }
 
 func (t Tester) measure(ctx context.Context, candidate *model.Candidate, o config.DownloadOptions, limits *budget, capBytes int64, builtin bool) model.DownloadMeasurement {

@@ -132,7 +132,23 @@ func run(args []string) error {
 		}
 		return json.NewEncoder(os.Stdout).Encode(map[string]string{"version": version, "commit": commit, "target": target, "buildTime": buildTime})
 	case "serve":
-		return serve(dir)
+		return serve(dir, 0, "")
+	case "shell":
+		if len(rest) < 2 || len(rest) > 3 {
+			return errors.New("usage: shell <port> [127.0.0.1|0.0.0.0]")
+		}
+		port, err := strconv.ParseUint(rest[1], 10, 16)
+		if err != nil || port == 0 {
+			return errors.New("invalid shell port (1-65535)")
+		}
+		bind := "127.0.0.1"
+		if len(rest) == 3 {
+			bind = rest[2]
+		}
+		if bind != "127.0.0.1" && bind != "0.0.0.0" {
+			return errors.New("invalid shell bind")
+		}
+		return serve(dir, int(port), bind)
 	case "start":
 		c, err := service.Start(dir)
 		if err == nil {
@@ -202,8 +218,14 @@ func pretty(b []byte) {
 		fmt.Println(string(b))
 	}
 }
-func serve(dir string) error {
-	a, err := app.Open(dir, version, target)
+func serve(dir string, shellPort int, shellBind string) error {
+	var a *app.App
+	var err error
+	if shellPort != 0 {
+		a, err = app.OpenShell(dir, version, shellPort, shellBind, target)
+	} else {
+		a, err = app.Open(dir, version, target)
+	}
 	if err != nil {
 		return err
 	}
@@ -239,10 +261,22 @@ func serve(dir string) error {
 		}
 		closed = true
 	}()
-	fmt.Printf("EdgePick %s  http://%s/  数据目录: %s\n", version, inst.Address, dir)
+	if !a.ShellMode {
+		fmt.Printf("EdgePick %s  http://%s/  数据目录: %s\n", version, inst.Address, dir)
+	}
 	httpServer := &http.Server{Handler: server.New(a, web.Assets()), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
 	done := make(chan error, 1)
 	go func() { done <- httpServer.Serve(listener) }()
+	if a.ShellMode {
+		fmt.Printf("READY http://127.0.0.1:%d/\n", cfg.Server.Port)
+		go func() {
+			// Closing the parent's pipe also ends the child after a GUI crash.
+			input := bufio.NewScanner(os.Stdin)
+			for input.Scan() && input.Text() != "stop" {
+			}
+			a.RequestShutdown()
+		}()
+	}
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(signals)

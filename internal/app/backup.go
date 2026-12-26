@@ -71,6 +71,9 @@ func (a *App) RestoreBackup(id string, revision int64) (bool, error) {
 			return errors.New("configuration revision exhausted")
 		}
 		next := d.Config.Clone()
+		if a.ShellMode {
+			next.Server = a.ListeningServer
+		}
 		next.Revision = a.config.Revision + 1
 		if next.Optimization.SortMetric == "proxyMeanMs" {
 			next.Optimization.SortMetric = "tcpMeanMs"

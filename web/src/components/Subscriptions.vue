@@ -6,23 +6,27 @@ import { copyText } from '../clipboard'
 import { notify, reportError } from '../feedback'
 import EditorDialog from './EditorDialog.vue'
 import LinkDialog from './LinkDialog.vue'
-import { metricName, metrics } from '../metrics'
+import { metricName as latencyMetricName, metrics } from '../metrics'
 import ProbeDiagnostics from './ProbeDiagnostics.vue'
 
 const defaultTemplate = '{name}#{region}#{source}#{ip}#{latency}'
-type NodeInfo={name:string;address:string;port:number;source:string;region:string;latencyMs:number|null;sortMetric?:string;sortValueMs:number|null;tls:boolean;host:string;path:string;serverName:string}
+const bandwidthMetric = 'downloadMiBps'
+function metricName(metric?:string){return metric===bandwidthMetric?'下载带宽（从高到低）':latencyMetricName(metric)}
+type NodeInfo={name:string;address:string;port:number;source:string;region:string;latencyMs:number|null;sortMetric?:string;sortValueMs:number|null;downloadMiBps?:number;tls:boolean;host:string;path:string;serverName:string}
+function speed(node:NodeInfo){return node.downloadMiBps==null?'未测速':node.downloadMiBps.toFixed(2)+' MiB/s'}
+function sortValue(node:NodeInfo){return node.sortMetric===bandwidthMetric?speed(node):node.sortValueMs==null?'未记录':node.sortValueMs.toFixed(2)+' ms'}
 const publication=ref<any>(null)
 const generationReport=ref<any>(null)
 const items=ref<any[]>([]), clients=ref<any[]>([]), selected=ref('official'), busy=ref(false)
 const links=ref<Record<string,string>>({}), dialog=ref(''), linksOpen=ref(false)
 const draft=ref<any>(null), creating=ref(false), nodeData=ref<{items:NodeInfo[];revision:string}|null>(null), nodeIndex=ref(0), search=ref('')
 const formats=[['sub','自动识别 /sub'],['v2ray','V2Ray Base64'],['clash','Mihomo YAML'],['singbox','sing-box JSON'],['vless','VLESS URI']]
-const fields=[['name','订阅名'],['region','地区'],['source','来源'],['ip','IP'],['latency','TCP 延迟（兼容）'],['tcp','TCP 延迟'],['ttfb','首字节耗时'],['total','请求总耗时'],['port','端口'],['index','序号']]
+const fields=[['name','订阅名'],['region','地区'],['source','来源'],['ip','IP'],['latency','TCP 延迟（兼容）'],['tcp','TCP 延迟'],['ttfb','首字节耗时'],['total','请求总耗时'],['download','下载带宽'],['port','端口'],['index','序号']]
 const current=computed(()=>items.value.find(s=>s.id===selected.value))
 const filteredNodes=computed(()=>nodeData.value?.items.filter((n:any)=>[n.name,n.address,n.region,n.source].join(' ').toLowerCase().includes(search.value.toLowerCase()))||[])
 const selectedNode=computed(()=>filteredNodes.value[nodeIndex.value])
 const preview=computed(()=>{
-  const values:Record<string,string>={source:draft.value?.profileIds[0]||'official',name:draft.value?.name||'订阅名',region:'中国香港',ip:'192.0.2.1',latency:'12.34ms',tcp:'12.34ms',ttfb:'42.51ms',total:'45.67ms',port:'443',index:'1'}
+  const values:Record<string,string>={source:draft.value?.profileIds[0]||'official',name:draft.value?.name||'订阅名',region:'中国香港',ip:'192.0.2.1',latency:'12.34ms',tcp:'12.34ms',ttfb:'42.51ms',total:'45.67ms',download:'8.50MiB/s',port:'443',index:'1'}
   return (draft.value?.nameTemplate||defaultTemplate).replace(/\{([^{}]+)\}/g,(_:string,k:string)=>values[k]??`{${k}}`)
 })
 async function load(){const [s,c]=await Promise.all([api('subscriptions'),api('clients')]);items.value=s.items;clients.value=c.items}
@@ -31,7 +35,17 @@ function openEditor(isNew:boolean){
   creating.value=isNew
   draft.value=isNew
     ? {id:'sub-'+crypto.getRandomValues(new Uint32Array(1))[0].toString(16),name:'',profileIds:['official','relay'],family:'dual',scheme:'all',nodeLimit:50,minimumNodes:0,maxResultAgeHours:0,nameTemplate:defaultTemplate,sortMetric:'inherit'}
-    : {minimumNodes:0,maxResultAgeHours:0,...JSON.parse(JSON.stringify(current.value)),nameTemplate:current.value.nameTemplate||defaultTemplate}
+    : {minimumNodes:0,maxResultAgeHours:0,...JSON.parse(JSON.stringify(current.value)),sortMetric:current.value.sortMetric||'inherit',nameTemplate:current.value.nameTemplate||defaultTemplate}
+}
+function createVariant(){
+  const source=current.value
+  openEditor(true)
+  Object.assign(draft.value,{
+    profileIds:[...source.profileIds],family:source.family,scheme:source.scheme,
+    nodeLimit:source.nodeLimit,minimumNodes:source.minimumNodes||0,maxResultAgeHours:source.maxResultAgeHours||0,
+    nameTemplate:source.nameTemplate||defaultTemplate,
+    sortMetric:source.sortMetric===bandwidthMetric?'tcpMeanMs':bandwidthMetric,
+  })
 }
 function insertField(event:Event){const select=event.target as HTMLSelectElement;if(select.value)draft.value.nameTemplate+='{'+select.value+'}';select.value=''}
 async function save(){await act(async()=>{
@@ -73,7 +87,7 @@ watch(()=>[selected.value,current.value?.currentRevision],async(_,__,onCleanup)=
   <div class="filterbar"><label>订阅<select v-model="selected" :disabled="busy" @change="links={}"><option v-for="item in items" :key="item.id" :value="item.id">{{item.name}}</option></select></label><button :disabled="busy" @click="openEditor(true)"><Plus :size="17"/>新建订阅</button></div>
   <template v-if="current">
     <section class="section">
-      <div class="section-title"><h2>节点来源</h2><button :disabled="busy" @click="openEditor(false)"><Pencil :size="17"/>编辑配置</button></div>
+      <div class="section-title"><h2>节点来源</h2><div class="row tools"><button :disabled="busy" @click="createVariant"><Copy :size="17"/>同来源另建</button><button :disabled="busy" @click="openEditor(false)"><Pencil :size="17"/>编辑配置</button></div></div>
       <p class="config-summary">{{current.profileIds.map((id:string)=>id==='official'?'官方结果':'中转结果').join(' + ')}} · {{current.family==='dual'?'双栈':current.family.toUpperCase()}} · {{current.scheme==='all'?'HTTP + HTTPS':current.scheme.toUpperCase()}} · 最多 {{current.nodeLimit}} 个节点 · 最少 {{current.minimumNodes||'不限'}} · 结果年龄 {{current.maxResultAgeHours?current.maxResultAgeHours+' 小时':'不限'}}</p>
       <dl class="details"><div><dt>节点名格式</dt><dd class="mono">{{current.nameTemplate||defaultTemplate}}</dd></div><div><dt>排序规则</dt><dd>{{metricName(current.sortMetric||'inherit')}}</dd></div></dl>
     </section>
@@ -95,7 +109,8 @@ watch(()=>[selected.value,current.value?.currentRevision],async(_,__,onCleanup)=
         <label>订阅名称<input v-model="draft.name" required maxlength="128"/></label><label>保留节点数<input v-model.number="draft.nodeLimit" type="number" min="1" max="1000" required/></label>
         <label>最低有效节点数（0 不限）<input v-model.number="draft.minimumNodes" type="number" min="0" :max="draft.nodeLimit" required/></label><label>结果最大年龄（小时，0 不限）<input v-model.number="draft.maxResultAgeHours" type="number" min="0" max="87600" required/></label>
         <label>地址族<select v-model="draft.family"><option value="dual">IPv4 + IPv6</option><option>ipv4</option><option>ipv6</option></select></label><label>连接协议<select v-model="draft.scheme"><option value="all">HTTP + HTTPS</option><option>https</option><option>http</option></select></label>
-        <label>排序规则<select v-model="draft.sortMetric"><option value="inherit">继承快照指标</option><option v-for="(label,key) in metrics" :key="key" :value="key">{{label}}{{key==='tcpMeanMs'?'（可兼容旧快照）':''}}</option></select></label>
+        <label>排序规则<select v-model="draft.sortMetric"><option value="inherit">继承快照指标</option><option v-for="(label,key) in metrics" :key="key" :value="key">{{label}}{{key==='tcpMeanMs'?'（可兼容旧快照）':''}}</option><option :value="bandwidthMetric">{{metricName(bandwidthMetric)}}</option></select></label>
+        <p class="muted">每个订阅独立排序、单独生成链接。{{draft.sortMetric===bandwidthMetric?'优先使用已通过测速的结果，同速按 TCP 延迟升序，未测速的节点排在最后。':draft.sortMetric==='inherit'?'沿用快照指标和下载优先规则。':'按所选耗时从低到高排列，不优先测速节点。'}}</p>
         <label class="wide">节点名格式<input v-model="draft.nameTemplate" :placeholder="defaultTemplate" maxlength="512" spellcheck="false"/></label>
         <label>插入字段<select value="" @change="insertField"><option value="">选择字段</option><option v-for="[key,label] in fields" :key="key" :value="key">{{label}} {{'{'+key+'}'}}</option></select></label>
         <label>名称预览<output class="name-preview">{{preview}}</output></label>
@@ -114,10 +129,10 @@ watch(()=>[selected.value,current.value?.currentRevision],async(_,__,onCleanup)=
   <EditorDialog v-if="nodeData" title="订阅节点" wide @close="nodeData=null">
     <div class="filterbar dialog-filter"><label>筛选节点<input v-model="search" placeholder="名称、地区或 IP" @input="nodeIndex=0"/></label><span class="muted">{{filteredNodes.length}} 个节点</span></div>
     <div v-if="filteredNodes.length" class="node-browser">
-      <div class="node-list" role="list" aria-label="节点列表"><div v-for="(node,index) in filteredNodes" :key="node.address" role="listitem"><button :class="['node-choice',{selected:nodeIndex===index}]" :aria-pressed="nodeIndex===index" @click="nodeIndex=index"><strong>{{node.name}}</strong><span>{{node.region}} · {{node.latencyMs===null?'未记录延迟':node.latencyMs.toFixed(2)+' ms'}}</span></button></div></div>
+      <div class="node-list" role="list" aria-label="节点列表"><div v-for="(node,index) in filteredNodes" :key="node.name" role="listitem"><button :class="['node-choice',{selected:nodeIndex===index}]" :aria-pressed="nodeIndex===index" @click="nodeIndex=index"><strong>{{node.name}}</strong><span>{{node.region}} · {{node.latencyMs===null?'未记录延迟':node.latencyMs.toFixed(2)+' ms'}}<template v-if="node.downloadMiBps!=null||node.sortMetric===bandwidthMetric"> · {{speed(node)}}</template></span></button></div></div>
       <div v-if="selectedNode" class="node-details"><h3>节点信息</h3><dl class="details">
         <div><dt>节点名</dt><dd>{{selectedNode.name}}</dd></div><div><dt>来源</dt><dd>{{selectedNode.source||'未知来源'}}</dd></div><div><dt>地区</dt><dd>{{selectedNode.region}}</dd></div>
-        <div><dt>IP</dt><dd class="mono">{{selectedNode.address}}</dd></div><div><dt>端口</dt><dd>{{selectedNode.port}}</dd></div><div><dt>TCP 延迟</dt><dd>{{selectedNode.latencyMs===null?'未记录':selectedNode.latencyMs.toFixed(2)+' ms'}}</dd></div><div><dt>排序指标</dt><dd>{{metricName(selectedNode.sortMetric)}} · {{selectedNode.sortValueMs==null?'未记录':selectedNode.sortValueMs.toFixed(2)+' ms'}}</dd></div>
+        <div><dt>IP</dt><dd class="mono">{{selectedNode.address}}</dd></div><div><dt>端口</dt><dd>{{selectedNode.port}}</dd></div><div><dt>TCP 延迟</dt><dd>{{selectedNode.latencyMs===null?'未记录':selectedNode.latencyMs.toFixed(2)+' ms'}}</dd></div><div v-if="selectedNode.sortMetric!==bandwidthMetric&&selectedNode.downloadMiBps!=null"><dt>下载带宽</dt><dd>{{speed(selectedNode)}}</dd></div><div><dt>排序指标</dt><dd>{{metricName(selectedNode.sortMetric)}} · {{sortValue(selectedNode)}}</dd></div>
         <div><dt>协议</dt><dd>VLESS / WebSocket / {{selectedNode.tls?'TLS':'HTTP'}}</dd></div><div><dt>HOST</dt><dd>{{selectedNode.host}}</dd></div><div><dt>路径</dt><dd class="mono">{{selectedNode.path}}</dd></div><div v-if="selectedNode.tls"><dt>SNI</dt><dd>{{selectedNode.serverName}}</dd></div>
       </dl></div>
     </div><p v-else class="empty">{{nodeData.items.length?'没有匹配的节点':'尚未生成订阅节点'}}</p>

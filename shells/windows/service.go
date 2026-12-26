@@ -1,0 +1,171 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type service struct {
+	State           string   `json:"state"`
+	Port            int      `json:"port"`
+	Bind            string   `json:"bind"`
+	AutoStart       bool     `json:"autostart"`
+	URL             string   `json:"url"`
+	Error           string   `json:"error"`
+	Logs            []string `json:"logs"`
+	dir, executable string
+	child           *exec.Cmd
+	input           io.WriteCloser
+	updates         chan event
+	restart         int
+	deadline        time.Time
+	configure       func(*exec.Cmd)
+}
+
+type event struct {
+	line   string
+	exited bool
+	err    error
+}
+
+func newService(dir, executable string) *service {
+	s := &service{State: "stopped", Port: 19199, Bind: "127.0.0.1", Logs: []string{}, dir: dir, executable: executable, updates: make(chan event, 256)}
+	data, _ := os.ReadFile(filepath.Join(dir, "port"))
+	if n, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil && validPort(n) {
+		s.Port = n
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "autostart")); err == nil {
+		s.AutoStart = strings.TrimSpace(string(data)) == "1"
+	}
+	return s
+}
+
+func validPort(n int) bool { return n > 0 && n <= 65535 }
+
+func (s *service) log(text string) {
+	if len(text) > 8192 {
+		text = text[:8192] + "…"
+	}
+	if len(s.Logs) == 200 {
+		s.Logs = s.Logs[1:]
+	}
+	s.Logs = append(s.Logs, text)
+}
+
+func (s *service) snapshot() string {
+	data, _ := json.Marshal(s)
+	return "window.edgeUpdate && window.edgeUpdate(" + string(data) + ")"
+}
+
+func (s *service) start(port int, bind ...string) {
+	if s.child != nil || !validPort(port) {
+		return
+	}
+	s.State, s.Error, s.Port = "starting", "", port
+	if len(bind) > 0 && (bind[0] == "127.0.0.1" || bind[0] == "0.0.0.0") {
+		s.Bind = bind[0]
+	}
+	s.log(fmt.Sprintf("正在启动本地服务，端口 %d", port))
+	cmd := exec.Command(s.executable, "--data-dir", s.dir, "shell", strconv.Itoa(port), s.Bind)
+	cmd.Dir = s.dir
+	if s.configure != nil {
+		s.configure(cmd)
+	}
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		s.finish(err)
+		return
+	}
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		input.Close()
+		s.finish(err)
+		return
+	}
+	cmd.Stderr = cmd.Stdout
+	if err = cmd.Start(); err != nil {
+		input.Close()
+		output.Close()
+		s.finish(err)
+		return
+	}
+	s.child, s.input = cmd, input
+	// Only the window thread mutates state. Report exit after all output,
+	// including the last diagnostic from a failed bind, has arrived.
+	go func() {
+		scan := bufio.NewScanner(output)
+		scan.Buffer(make([]byte, 4096), 1024*1024)
+		for scan.Scan() {
+			s.updates <- event{line: scan.Text()}
+		}
+		if err := scan.Err(); err != nil {
+			s.updates <- event{line: "日志读取失败：" + err.Error()}
+			io.Copy(io.Discard, output)
+		}
+		s.updates <- event{exited: true, err: cmd.Wait()}
+	}()
+}
+
+func (s *service) stop(next int) {
+	s.restart = next
+	if s.child == nil || s.State == "stopping" {
+		return
+	}
+	s.State, s.URL = "stopping", ""
+	s.log("正在停止本地服务")
+	s.deadline = time.Now().Add(12 * time.Second)
+	io.WriteString(s.input, "stop\n")
+	s.input.Close()
+}
+
+func (s *service) finish(err error) {
+	s.child, s.input, s.URL = nil, nil, ""
+	if s.State == "stopping" {
+		s.State = "stopped"
+		s.log("本地服务已停止")
+	} else {
+		s.State, s.Error = "error", "本地服务启动失败或意外退出，请查看日志"
+		if err != nil {
+			s.Error += "：" + err.Error()
+		}
+		s.log(s.Error)
+	}
+	if next := s.restart; next != 0 {
+		s.restart = 0
+		s.start(next, s.Bind)
+	}
+}
+
+func (s *service) tick() bool {
+	if s.State == "stopping" && time.Now().After(s.deadline) {
+		s.child.Process.Kill()
+		s.deadline = time.Now().Add(time.Second)
+	}
+	n := len(s.updates)
+	for range n {
+		e := <-s.updates
+		if e.exited {
+			s.finish(e.err)
+			continue
+		}
+		url := fmt.Sprintf("http://127.0.0.1:%d/", s.Port)
+		if s.State == "starting" && e.line == "READY "+url {
+			s.State, s.URL = "running", url
+			s.log("本地服务已启动：" + url)
+			if err := os.WriteFile(filepath.Join(s.dir, "port"), []byte(strconv.Itoa(s.Port)), 0600); err != nil {
+				s.log("保存端口失败：" + err.Error())
+			}
+		} else {
+			s.log(e.line)
+		}
+	}
+	return n > 0
+}

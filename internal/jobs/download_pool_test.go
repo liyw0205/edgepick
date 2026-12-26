@@ -59,7 +59,7 @@ func TestDownloadCheckpointRetainsRegionsWithoutEarlyQuota(t *testing.T) {
 	p.SourceIDs, p.HTTPPorts, p.HTTPSPorts = []string{"local"}, []int{80}, nil
 	c.Profiles["relay"] = p
 	c.Optimization.PerRegionLimit = 1
-	c.Optimization.Download = config.DownloadOptions{Enabled: true, URL: fixture.URL, MaxCandidates: 20}
+	c.Optimization.Download = config.DownloadOptions{Enabled: true, URL: fixture.URL, MaxCandidates: 240, Workers: 8}
 	j, err := m.Start(c, "relay")
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +76,7 @@ func TestDownloadCheckpointRetainsRegionsWithoutEarlyQuota(t *testing.T) {
 	for _, r := range cp.Snapshot.Results {
 		regions[r.Colo]++
 	}
-	if len(cp.Snapshot.Results) != 200 || regions["FRA"] != 30 || regions["SIN"] != 170 {
+	if len(cp.Snapshot.Results) != 240 || regions["FRA"] != 30 || regions["SIN"] != 210 {
 		t.Fatalf("early quota lost recovery candidates: %v", regions)
 	}
 	healthy.Store(true)

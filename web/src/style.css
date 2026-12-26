@@ -184,7 +184,27 @@ body:has(dialog[open]) { overflow: hidden; }
   .source-row { grid-template-columns: minmax(0,1fr) auto; }
   .source-row p { grid-column: 1 / -1; }
   .config-fold > summary { column-gap: 6px; }
-  .config-fold small { font-size: 12px; }
+.config-fold small { font-size: 12px; }
+.region-filter-card { display:grid; grid-template-columns:42px minmax(0,1fr) auto; grid-template-rows:auto auto; align-items:center; gap:3px 12px; padding:16px; border:1px solid var(--line); border-radius:16px; background:linear-gradient(145deg,#fffefb,#f2f6f4); min-height:92px; text-align:left; box-shadow:0 6px 18px #263c3a12; transition:transform .16s ease, box-shadow .16s ease, border-color .16s ease; }
+.region-filter-card:hover { color:var(--text); border-color:#a8b7e9; box-shadow:0 10px 24px #263c3a20; transform:translateY(-1px); }
+.region-icon { grid-row:1 / 3; width:42px; height:42px; display:grid; place-items:center; border-radius:13px; }
+.region-icon.include { color:#4058a7; background:#e9edff; }
+.region-icon.exclude { color:#a25348; background:#fff0eb; }
+.region-copy { min-width:0; }
+.region-copy strong,.region-copy small { display:block; }
+.region-copy strong { font-size:15px; }
+.region-copy small { color:var(--muted); margin-top:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.region-count { grid-column:3; grid-row:1; color:var(--accent); font-size:20px; font-weight:700; font-variant-numeric:tabular-nums; }
+.region-arrow { grid-column:3; grid-row:2; color:var(--muted); font-size:12px; }
+.region-dialog-tools { display:flex; align-items:center; gap:12px; padding-bottom:16px; border-bottom:1px solid var(--line); }
+.region-dialog-tools>input { flex:1; }
+.soft-action { min-height:38px; padding:6px 10px; background:#eef1f7; box-shadow:none; border:1px solid #dce2ed; font-size:12px; }
+.soft-action:hover { background:#e4e9f8; }
+.region-picker { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px 16px; max-height:52dvh; overflow:auto; padding:8px 0; }
+.region-picker .check { margin:0; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:var(--base); }
+.region-picker .check:has(input:checked) { border-color:var(--accent); background:#eeecff; }
+.region-picker input { flex:none; }
+@media(max-width:599px){.region-picker{grid-template-columns:repeat(2,minmax(0,1fr));}.region-dialog-tools{display:block}.region-dialog-tools .tools{margin-top:10px;}.region-dialog-tools .tools>button{flex:1;}}
   .editor-body { padding: 16px; }
   .editor-heading { padding: 6px 10px 6px 16px; }
   .auth-form { padding: 20px; }

@@ -125,8 +125,11 @@ func (m *Manager) List() []Subscription {
 	}
 	return out
 }
+
+const bandwidthMetric = "downloadMiBps"
+
 func valid(s Subscription) error {
-	if s.SortMetric != "" && s.SortMetric != "inherit" && !optimizer.ValidMetric(s.SortMetric) {
+	if s.SortMetric != "" && s.SortMetric != "inherit" && s.SortMetric != bandwidthMetric && !optimizer.ValidMetric(s.SortMetric) {
 		return errors.New("invalid subscription sort metric")
 	}
 	if err := validateTemplate(s.NameTemplate); err != nil {
@@ -293,6 +296,33 @@ func (m *Manager) Content(s Subscription, format string) ([]byte, string, string
 	return data, contentType, `"` + hex.EncodeToString(sum[:]) + `"`, nil
 }
 
+func downloadSpeed(r model.Result) *float64 {
+	if r.Download == nil || r.Download.State != "passed" {
+		return nil
+	}
+	return &r.Download.MiBps
+}
+
+func subscriptionLess(a, b model.Result, metric string, inherit bool) bool {
+	if inherit {
+		return optimizer.Less(a, b, metric)
+	}
+	if metric == bandwidthMetric {
+		x, y := downloadSpeed(a), downloadSpeed(b)
+		if (x == nil) != (y == nil) {
+			return x != nil
+		}
+		if x != nil && *x != *y {
+			return *x > *y
+		}
+		metric = "tcpMeanMs"
+	}
+	// Explicit latency ordering must not inherit the download-first tier.
+	// Clear only the local copies, preserving measurements for names and details.
+	a.Download, b.Download = nil, nil
+	return optimizer.Less(a, b, metric)
+}
+
 // Publication switches the pointer only after all four formats have been encoded and saved.
 func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (out Subscription, err error) {
 	release, err := m.Maintenance.Work()
@@ -369,7 +399,7 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (out
 		}
 	}
 	sort.SliceStable(results, func(i, j int) bool {
-		return optimizer.Less(results[i], results[j], metric)
+		return subscriptionLess(results[i], results[j], metric, inherit)
 	})
 	if c.Optimization.VerifyWSBeforePublish {
 		type verified struct {
@@ -438,7 +468,8 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (out
 	}
 	for _, r := range results {
 		ip := r.IP.Unmap().String()
-		if seen[ip] {
+		key := ip + "/" + r.Scheme
+		if seen[key] {
 			continue
 		}
 		options := limits[r.Source]
@@ -451,7 +482,7 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (out
 		if options.PerRegionLimit > 0 && regionCounts[r.Source][r.Region] >= options.PerRegionLimit {
 			continue
 		}
-		seen[ip] = true
+		seen[key] = true
 		profileCounts[r.Source]++
 		regionCounts[r.Source][r.Region]++
 		baseName := nodeName(s, r, len(nodes)+1)
@@ -460,9 +491,11 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (out
 			name = fmt.Sprintf("%s#%d", baseName, suffix)
 		}
 		names[name] = true
-		nodes = append(nodes, Node{Name: name, Address: ip, Port: r.Port, UUID: c.Edgetunnel.UUID, TLS: r.Scheme == "https", ServerName: sni, Host: c.Edgetunnel.Host, Path: c.Edgetunnel.WSPath, Source: r.Source, Region: r.Region, Latency: r.LatencyMeanMs()})
-		nodes[len(nodes)-1].SortMetric = metric
-		nodes[len(nodes)-1].SortValue = optimizer.Metric(r, metric)
+		node := Node{Name: name, Address: ip, Port: r.Port, UUID: c.Edgetunnel.UUID, TLS: r.Scheme == "https", ServerName: sni, Host: c.Edgetunnel.Host, Path: c.Edgetunnel.WSPath, Source: r.Source, Region: r.Region, Latency: r.LatencyMeanMs(), SortMetric: metric, DownloadMiBps: downloadSpeed(r)}
+		if metric != bandwidthMetric {
+			node.SortValue = optimizer.Metric(r, metric)
+		}
+		nodes = append(nodes, node)
 		if len(nodes) >= s.NodeLimit {
 			break
 		}

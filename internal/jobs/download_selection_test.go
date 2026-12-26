@@ -74,15 +74,19 @@ func TestDownloadSelectionDoesNotCollapseToFastestRegion(t *testing.T) {
 		t.Fatalf("download job did not succeed: %+v %v", j, err)
 	}
 	regions, ips := map[string]int{}, map[string]bool{}
-	for _, result := range snapshot.Results {
+	for i, result := range snapshot.Results {
 		regions[result.Colo]++
-		if ips[result.IP.String()] || result.Download == nil || result.Download.State != "passed" {
-			t.Fatalf("duplicate or unmeasured retained endpoint: %+v", result)
+		if ips[result.IP.String()] || (result.Download != nil) != (i < 20) || result.Download != nil && result.Download.State != "passed" {
+			t.Fatalf("duplicate or misranked endpoint at %d", i)
 		}
 		ips[result.IP.String()] = true
 	}
-	if len(snapshot.Results) != 20 || len(regions) != 3 || snapshot.Download.Passed != 20 || snapshot.Download.Selected != 20 {
+	if len(snapshot.Results) != 30 || len(regions) != 3 || snapshot.Download.Passed != 20 || snapshot.Download.Selected != 20 {
 		t.Fatalf("shortlist wasted by ports/region: retained=%d regions=%v download=%+v", len(snapshot.Results), regions, snapshot.Download)
+	}
+	pool, err := m.PublicationResults("relay", j.ID)
+	if err != nil || len(pool.Results) != 120 {
+		t.Fatalf("publication pool truncated: %d, %v", len(pool.Results), err)
 	}
 	for region, count := range regions {
 		if count > c.Optimization.PerRegionLimit {

@@ -191,6 +191,12 @@ func ValidMetric(metric string) bool {
 }
 
 func Less(a, b model.Result, metric string) bool {
+	// Keep download priority when ranking again for export or subscription.
+	aPassed := a.Download != nil && a.Download.State == "passed"
+	bPassed := b.Download != nil && b.Download.State == "passed"
+	if aPassed != bPassed {
+		return aPassed
+	}
 	if x, y := Metric(a, metric), Metric(b, metric); x != y {
 		return x < y
 	}

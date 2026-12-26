@@ -214,6 +214,12 @@ func TestDownloadResumeCancellationBudgetAndGuards(t *testing.T) {
 				}
 			}
 			failed := awaitRetest(t, m, j.ID)
+			if reason == "time_budget" {
+				if failed.State != "succeeded" || !failed.ResultsSaved || failed.DownloadResumeUntil != nil || failed.Download.StopReason != reason || failed.Download.NotTested != 1 {
+					t.Fatal("stage deadline should publish the untested backup and clear the checkpoint")
+				}
+				return
+			}
 			if failed.DownloadResumeUntil == nil || failed.Download.StopReason != reason {
 				t.Fatalf("checkpoint after %s: %+v", reason, failed)
 			}

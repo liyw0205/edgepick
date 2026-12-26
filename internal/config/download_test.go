@@ -25,7 +25,10 @@ func TestDownloadLimitsAndRedaction(t *testing.T) {
 	if (DownloadOptions{BuiltinSizeMB: 16}).Validate() == nil {
 		t.Fatal("accepted unknown built-in size")
 	}
-	for _, bad := range []DownloadOptions{{Workers: 5}, {MaxCandidates: 201}, {MaxMiB: 65}, {TotalMiB: 1025}, {TimeoutMs: 99}, {TotalTimeoutSeconds: 301}, {MinMiBps: math.NaN()}, {URL: "https://user:secret@example.com/file"}, {URL: "file:///tmp/file"}, {URL: "https://example.com/file#fragment"}, {URL: "\r\n"}, {URL: "https://example.com/file\n"}} {
+	if err := (DownloadOptions{Workers: 32, MaxCandidates: 2000}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []DownloadOptions{{Workers: 33}, {MaxCandidates: 2001}, {MaxMiB: 65}, {TotalMiB: 1025}, {TimeoutMs: 99}, {TotalTimeoutSeconds: 301}, {MinMiBps: math.NaN()}, {URL: "https://user:secret@example.com/file"}, {URL: "file:///tmp/file"}, {URL: "https://example.com/file#fragment"}, {URL: "\r\n"}, {URL: "https://example.com/file\n"}} {
 		if bad.Validate() == nil {
 			t.Fatalf("accepted invalid limits: %+v", bad)
 		}

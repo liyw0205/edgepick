@@ -14,7 +14,7 @@ func TestDefaultsAndSourceValidation(t *testing.T) {
 	if c.Optimization.PerRegionLimit != 10 || c.Optimization.TopN != 100 || c.Optimization.SortMetric != "tcpMeanMs" {
 		t.Fatal("unexpected default optimization settings")
 	}
-	if c.Server.Port != 19199 || c.Profiles["official"].Family != "ipv4" || len(c.Profiles["official"].HTTPSPorts) != 2 || c.Profiles["official"].HTTPSPorts[0] != 443 || c.Profiles["official"].HTTPSPorts[1] != 8443 {
+	if c.Server.Bind != "127.0.0.1" || c.Server.Port != 19199 || c.Profiles["official"].Family != "ipv4" || len(c.Profiles["official"].HTTPSPorts) != 2 || c.Profiles["official"].HTTPSPorts[0] != 443 || c.Profiles["official"].HTTPSPorts[1] != 8443 {
 		t.Fatal("default profile changed")
 	}
 	bad := c.Clone()

@@ -8,6 +8,8 @@ import (
 	"strings"
 )
 
+const MaxDownloadCandidates = 2000
+
 type DownloadOptions struct {
 	Enabled             bool    `json:"enabled"`
 	URL                 string  `json:"url"`
@@ -68,7 +70,7 @@ func (o DownloadOptions) Validate() error {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.Fragment != "" || len(o.URL) > 4096 || strings.ContainsAny(o.URL, "\r\n") {
 		return errors.New("download URL must be HTTP(S) without user credentials or fragments")
 	}
-	if o.MaxCandidates < 1 || o.MaxCandidates > 200 || o.Workers < 1 || o.Workers > 4 || o.TimeoutMs < 100 || o.TimeoutMs > 10000 || o.MaxMiB < 1 || o.MaxMiB > 64 || o.TotalMiB < 1 || o.TotalMiB > 1024 || o.TotalTimeoutSeconds < 1 || o.TotalTimeoutSeconds > 300 {
+	if o.MaxCandidates < 1 || o.MaxCandidates > MaxDownloadCandidates || o.Workers < 1 || o.Workers > 32 || o.TimeoutMs < 100 || o.TimeoutMs > 10000 || o.MaxMiB < 1 || o.MaxMiB > 64 || o.TotalMiB < 1 || o.TotalMiB > 1024 || o.TotalTimeoutSeconds < 1 || o.TotalTimeoutSeconds > 300 {
 		return errors.New("download resource limits out of range")
 	}
 	if math.IsNaN(o.MinMiBps) || math.IsInf(o.MinMiBps, 0) || o.MinMiBps < 0 || o.MinMiBps > 10000 {

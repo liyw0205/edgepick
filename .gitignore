@@ -8,6 +8,10 @@
 .env.*
 !.env.example
 *.local
+*.p12
+*.jks
+*.keystore
+*.pfx
 
 # Generated outputs.
 /bin/

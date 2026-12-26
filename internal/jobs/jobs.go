@@ -507,6 +507,8 @@ func (m *Manager) complete(ctx context.Context, c config.Config, j Job, snapshot
 			return
 		}
 	}
+	// Sample the full pool (download passes and untested backups) before TopN
+	// and regional quotas, so WS failures can be replaced at publication time.
 	publicationCandidates := optimizer.DownloadCandidates(results, options.SortMetric, 1000)
 	results = optimizer.Rank(results, options.SortMetric, options.TopN, options.PerRegionLimit)
 	m.edit(j.ID, func(job *Job) {
@@ -670,7 +672,7 @@ func (m *Manager) PublicationResults(profile, runID string) (model.Snapshot, err
 		return model.Snapshot{}, errors.New("invalid publication candidate pool")
 	}
 	for _, candidate := range candidates {
-		if !candidate.TraceVerified || snapshot.Download != nil && (candidate.Download == nil || candidate.Download.State != "passed") {
+		if !candidate.TraceVerified || candidate.Download != nil && candidate.Download.State != "passed" {
 			return model.Snapshot{}, errors.New("unverified publication candidate")
 		}
 	}

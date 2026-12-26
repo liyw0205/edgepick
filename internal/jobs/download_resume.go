@@ -44,7 +44,7 @@ func (m *Manager) loadDownloadCheckpoint(id, profile string) (*downloadCheckpoin
 		return nil, errors.New("download checkpoint unavailable")
 	}
 	s := checkpoint.Snapshot
-	if checkpoint.Version != 1 || s.RunID != id || s.ProfileID != profile || s.Parameters == nil || s.Counts == nil || len(s.Results) == 0 || len(s.Results) > 200 {
+	if checkpoint.Version != 1 || s.RunID != id || s.ProfileID != profile || s.Parameters == nil || s.Counts == nil || len(s.Results) == 0 || len(s.Results) > config.MaxDownloadCandidates {
 		return nil, errors.New("invalid download checkpoint")
 	}
 	if checkpoint.ProbedAt.IsZero() || checkpoint.ProbedAt.After(time.Now().Add(time.Minute)) || time.Since(checkpoint.ProbedAt) > downloadCheckpointAge {
@@ -75,7 +75,7 @@ func (m *Manager) saveDownloadCheckpoint(id string, snapshot model.Snapshot, pro
 	}
 	// Keep the same regional sampling policy for retries, not just the fastest region.
 	options := snapshot.Parameters.Optimization
-	snapshot.Results = optimizer.DownloadCandidates(snapshot.Results, options.SortMetric, 200)
+	snapshot.Results = optimizer.DownloadCandidates(snapshot.Results, options.SortMetric, config.MaxDownloadCandidates)
 	for i := range snapshot.Results {
 		snapshot.Results[i].Download = nil
 	}

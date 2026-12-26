@@ -77,7 +77,7 @@ type Config struct {
 
 func Default() Config {
 	return Config{
-		SchemaVersion: 2, Revision: 1, Server: Server{Bind: "0.0.0.0", Port: 19199},
+		SchemaVersion: 2, Revision: 1, Server: Server{Bind: "127.0.0.1", Port: 19199},
 		Edgetunnel:   Edgetunnel{WSPath: "/"},
 		Update:       updater.ChannelSettings{Channel: "auto"},
 		Optimization: Optimization{ActiveProfile: "official", Workers: 64, Samples: 3, ConnectTimeoutMs: 2000, ProbeTimeoutMs: 5000, TopN: 100, PerRegionLimit: 10, SortMetric: "tcpMeanMs", VerifyWSBeforePublish: true, CandidateLimitPerFamily: 8192},

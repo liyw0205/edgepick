@@ -58,8 +58,8 @@ func TestPublicationPoolValidationAndLegacyFallback(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, err := m.PublicationResults("official", "original")
-			if mode == "valid" {
-				if err != nil || len(got.Results) != 1 || got.Results[0].Download.State != "passed" {
+			if mode == "valid" || mode == "download_missing" {
+				if err != nil || len(got.Results) != 1 || (got.Results[0].Download == nil) != (mode == "download_missing") || mode == "valid" && got.Results[0].Download.State != "passed" {
 					t.Fatalf("valid download pool rejected: %+v %v", got, err)
 				}
 			} else if err == nil {
