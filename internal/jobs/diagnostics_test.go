@@ -43,6 +43,7 @@ func TestSourceFailuresPreserveSnapshotAndDiagnostics(t *testing.T) {
 		return model.Result{Candidate: c, TraceVerified: true, Colo: "HKG", Diagnostics: &model.SampleDiagnostics{Attempts: 3, Failures: map[string]int{"http_status": 1}}}, nil
 	}
 	c := config.Default()
+	c.Optimization.Download.Enabled = false
 	c.Optimization.SourceCacheMaxAgeHours = 1
 	c.Sources = []config.Source{{ID: "fixture", Kind: "text", URL: fixture.URL, Enabled: true}}
 	p := c.Profiles["relay"]
@@ -99,7 +100,7 @@ func TestSourceFailuresPreserveSnapshotAndDiagnostics(t *testing.T) {
 	if failed.State != "failed" || failed.SourceReports[0].Status != "invalid_response" || failed.SourceReports[0].InvalidEntryCount != 1 {
 		t.Fatalf("zoned input did not fail cleanly: %+v", failed)
 	}
-	if strings.Join(failed.Warnings, " ") == "" || !strings.Contains(failed.Error, "source content could not be parsed") {
+	if strings.Join(failed.Warnings, " ") == "" || !strings.Contains(failed.Error, "来源内容无法解析") {
 		t.Fatalf("source failure detail was not retained: %+v", failed)
 	}
 	current, err := m.Results("relay", "")

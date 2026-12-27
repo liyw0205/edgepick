@@ -44,6 +44,7 @@ func TestRetestFixedSelectionOriginAndFailurePreservation(t *testing.T) {
 	defer server.Close()
 	m.Fetcher.Client = server.Client()
 	c := config.Default()
+	c.Optimization.Download.Enabled = false
 	c.Optimization.Workers = 1
 	c.Optimization.CandidateLimitPerFamily = 1
 	c.Sources = []config.Source{{ID: "fixture", Kind: "text", URL: server.URL, Enabled: true}}

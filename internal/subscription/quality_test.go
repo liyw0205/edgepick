@@ -46,6 +46,7 @@ func TestPublicationGatesAfterFilteringAndDuringVerification(t *testing.T) {
 				t.Fatal(err)
 			}
 			c := config.Default()
+			c.Optimization.VerifyWSBeforePublish = true
 			c.Edgetunnel.Host, c.Edgetunnel.UUID = "fixture.example.test", "00000000-0000-4000-8000-000000000001"
 			m.Verify = func(context.Context, model.Candidate, config.Optimization, config.Edgetunnel) error { return nil }
 			published, err := m.Generate(context.Background(), c, "official")

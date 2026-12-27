@@ -39,6 +39,7 @@ func TestRegionalQuotaAfterDownloadAndWSAllowsBackups(t *testing.T) {
 		return (&net.Dialer{}).DialContext(ctx, "tcp", fixture.Listener.Addr().String())
 	}
 	c := config.Default()
+	c.Optimization.VerifyWSBeforePublish = true
 	var lines []string
 	for n := 1; n <= 20; n++ {
 		lines = append(lines, fmt.Sprintf("192.0.2.%d:80", n))

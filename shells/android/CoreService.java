@@ -90,6 +90,9 @@ public final class CoreService extends Service {
                 "shell", Integer.toString(port), bind).directory(getFilesDir()).redirectErrorStream(true);
             builder.environment().put("TMPDIR", getCacheDir().getPath());
             builder.environment().put("HOME", getFilesDir().getPath());
+            // Android's Go child has no /etc/localtime; pass the device zone so
+            // console timestamps render in the user's local time instead of UTC.
+            builder.environment().put("TZ", java.util.TimeZone.getDefault().getID());
             final Process p = builder.start();
             child = p;
             new Thread(() -> readOutput(p), "core-output").start();

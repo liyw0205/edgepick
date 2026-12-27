@@ -51,8 +51,9 @@ function addPort(){const port=Number(custom.value);if(!Number.isInteger(port)||p
         <summary><Globe :size="18"/><strong>连接目标</strong><small>{{targetSummary}}</small><ChevronDown class="chevron" :size="16"/></summary>
         <div class="fold-body"><label class="narrow">地址族<select v-model="current.family"><option value="ipv4">IPv4</option><option value="ipv6">IPv6</option><option value="dual">IPv4 + IPv6</option></select></label>
         <div class="port-options"><h3>HTTPS</h3><div class="checks"><label v-for="port in [...new Set([...httpsPorts,...current.httpsPorts])]" :key="port" class="check"><input v-model="current.httpsPorts" type="checkbox" :value="port"/>{{port}}</label></div><h3>HTTP</h3><div class="checks"><label v-for="port in [...new Set([...httpPorts,...current.httpPorts])]" :key="port" class="check"><input v-model="current.httpPorts" type="checkbox" :value="port"/>{{port}}</label></div></div>
-        <div class="row custom-port"><label>自定义端口<input v-model="custom" type="number" min="1" max="65535"/></label><label>协议<select v-model="customScheme"><option>https</option><option>http</option></select></label><button type="button" @click="addPort">添加</button></div>
-        <label v-if="profile==='relay'" class="check"><input v-model="current.respectDeclaredPorts" type="checkbox"/>仅测试来源声明的端口</label>
+         <div class="row custom-port"><label>自定义端口<input v-model="custom" type="number" min="1" max="65535"/></label><label>协议<select v-model="customScheme"><option>https</option><option>http</option></select></label><button type="button" @click="addPort">添加</button></div>
+         <label class="narrow">来源候选上限<input v-model.number="config.optimization.sourceCandidateLimit" type="number" min="1" max="1000000" step="1" required/><small>每个来源按 IP 和端口计数，超过上限时随机抽取（默认 5000，可自行改小或改大）。合并来源后，仍按“每地址族候选上限”再筛一次。</small></label>
+         <label v-if="profile==='relay'" class="check"><input v-model="current.respectDeclaredPorts" type="checkbox"/>仅测试来源声明的端口</label>
       </div>
       </details>
       <details class="config-fold">

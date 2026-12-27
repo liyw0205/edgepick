@@ -141,6 +141,7 @@ func TestPublicationRotationAndFailurePreservesRevision(t *testing.T) {
 	}
 	m.Verify = func(context.Context, model.Candidate, config.Optimization, config.Edgetunnel) error { return nil }
 	c := config.Default()
+	c.Optimization.VerifyWSBeforePublish = true
 	if _, err = m.Generate(context.Background(), c, "official"); err == nil {
 		t.Fatal("missing credentials accepted")
 	}

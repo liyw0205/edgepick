@@ -8,52 +8,37 @@
 <style>
 *{box-sizing:border-box} [hidden]{display:none!important}
 body{margin:0;color:#102b46;background:linear-gradient(135deg,#102b46 0%,#174b60 48%,#e7f2ef 48%,#f6faf8 100%);font:15px/1.5 'Segoe UI',system-ui,sans-serif;height:100vh;display:flex;flex-direction:column}
-header,nav,.row,.brand{display:flex;align-items:center}header,nav{background:rgba(255,255,255,.96);padding:0 5%}header,.row{justify-content:space-between}header{padding-top:14px;padding-bottom:8px;box-shadow:0 1px 0 #b8c8d555}
+header,.row,.brand{display:flex;align-items:center}header{background:rgba(255,255,255,.96);padding:0 5%}header,.row{justify-content:space-between}header{padding-top:14px;padding-bottom:8px;box-shadow:0 1px 0 #b8c8d555}
 .brand{font-size:21px;letter-spacing:-.7px}svg{margin-right:8px}#state{color:#536a7c;font-weight:600;font-size:14px}#state:before{content:'';display:inline-block;background:currentColor;width:8px;height:8px;border-radius:50%;margin-right:7px}#state[data-state=running]{color:#087168}#state[data-state=error],#error{color:#ad3036}
-button,input{font:inherit;color:inherit;border:1px solid #b8c8d5;border-radius:7px;padding:9px 16px;background:white}button{cursor:pointer;font-weight:600;min-height:44px}button:disabled{opacity:.47;cursor:default}button:enabled:hover{background:#e4f1f2}button:focus-visible,input:focus{outline:3px solid #087168;outline-offset:2px}nav{border-bottom:1px solid #cfdae3}nav button,#clear{background:none;border:none;color:#536a7c;font-size:14px;padding:8px 0}nav button{margin-right:22px;border-radius:0;border-bottom:3px solid transparent}nav button[aria-pressed=true]{color:#087168;border-color:currentColor}#open{margin:0 0 0 auto}
- main,#viewport{flex:1;overflow:auto}section{width:90%;max-width:860px;margin:clamp(20px,5vh,54px) auto;background:rgba(255,255,255,.97);border-radius:18px;padding:clamp(24px,4vw,48px);box-shadow:0 18px 60px #08283c4a}label,h2{display:block;font-size:16px;font-weight:600;margin:0}.listen-card{height:168px;margin:12px 0 18px;padding:20px 22px;border:1px solid #d4e1e5;border-radius:16px;background:linear-gradient(145deg,#f8fcfb,#edf6f5);box-shadow:0 8px 22px #08716816;display:flex;flex-direction:column;justify-content:center}.listen-card label{color:#153552;font-size:15px}.address{font:clamp(19px,4vw,30px)/1.4 Consolas,monospace;margin:9px 0 5px;display:flex;align-items:center;gap:8px}.address input{padding:5px 6px;width:6.1ch;text-align:center;border-color:#7a98ad}.scope-switch{display:inline-flex;vertical-align:middle;gap:3px;padding:4px;border:1px solid #c9d6dd;border-radius:12px;background:#eef4f5;font:600 14px/1.3 'Segoe UI',system-ui,sans-serif}.scope-switch button{min-height:36px;padding:6px 10px;border:0;border-radius:8px;background:transparent;box-shadow:none;color:#536a7c;font-size:14px}.scope-switch button[aria-pressed=true]{background:#087168;color:white;box-shadow:0 3px 9px #08716845}.scope-switch button:disabled{opacity:.55}.address>span{font:inherit}.autostart{display:flex;align-items:center;gap:10px;margin:12px 0 4px;color:#536a7c;font-size:14px}.autostart input{width:20px;height:20px;min-height:0;accent-color:#087168}.autostart strong{color:#153552;font-weight:600}p{margin:0 0 20px;color:#536a7c;font-size:14px;overflow-wrap:anywhere}#hint{margin:0;color:#536a7c;font-size:13px}#primary{color:white;background:#087168;border-color:#087168;margin-right:8px}#primary:hover:enabled{background:#04574f}#stop{border-color:#e4bdaf;color:#9a4935}#error{margin-top:12px}hr{border:0;border-top:1px solid #cfdae3;margin:26px 0 10px}pre{margin:4px 0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.65 Consolas,monospace;color:#e0edf9;background:#102b46;border-radius:12px;padding:16px;height:clamp(165px,34vh,480px);box-shadow:inset 0 0 0 1px #ffffff18}
+button,input{font:inherit;color:inherit;border:1px solid #b8c8d5;border-radius:7px;padding:9px 16px;background:white}button{cursor:pointer;font-weight:600;min-height:44px}button:disabled{opacity:.47;cursor:default}button:enabled:hover{background:#e4f1f2}button:focus-visible,input:focus{outline:3px solid #087168;outline-offset:2px}
+main{flex:1;overflow:auto}section{width:90%;max-width:860px;margin:clamp(20px,5vh,54px) auto;background:rgba(255,255,255,.97);border-radius:18px;padding:clamp(24px,4vw,48px);box-shadow:0 18px 60px #08283c4a}label,h2{display:block;font-size:16px;font-weight:600;margin:0}.listen-card{height:168px;margin:12px 0 18px;padding:20px 22px;border:1px solid #d4e1e5;border-radius:16px;background:linear-gradient(145deg,#f8fcfb,#edf6f5);box-shadow:0 8px 22px #08716816;display:flex;flex-direction:column;justify-content:center}.listen-card label{color:#153552;font-size:15px}.address{font:clamp(19px,4vw,30px)/1.4 Consolas,monospace;margin:9px 0 5px;display:flex;align-items:center;gap:8px}.address input{padding:5px 6px;width:6.1ch;text-align:center;border-color:#7a98ad}.scope-switch{display:inline-flex;vertical-align:middle;gap:3px;padding:4px;border:1px solid #c9d6dd;border-radius:12px;background:#eef4f5;font:600 14px/1.3 'Segoe UI',system-ui,sans-serif}.scope-switch button{min-height:36px;padding:6px 10px;border:0;border-radius:8px;background:transparent;box-shadow:none;color:#536a7c;font-size:14px}.scope-switch button[aria-pressed=true]{background:#087168;color:white;box-shadow:0 3px 9px #08716845}.scope-switch button:disabled{opacity:.55}.address>span{font:inherit}.autostart{display:flex;align-items:center;gap:10px;margin:12px 0 4px;color:#536a7c;font-size:14px}.autostart input{width:20px;height:20px;min-height:0;accent-color:#087168}.autostart strong{color:#153552;font-weight:600}p{margin:0 0 20px;color:#536a7c;font-size:14px;overflow-wrap:anywhere}#hint{margin:0;color:#536a7c;font-size:13px}#primary{color:white;background:#087168;border-color:#087168;margin-right:8px}#primary:hover:enabled{background:#04574f}#stop{border-color:#e4bdaf;color:#9a4935;margin-right:8px}#open{margin-left:auto}#error{margin-top:12px}hr{border:0;border-top:1px solid #cfdae3;margin:26px 0 10px}pre{margin:4px 0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.65 Consolas,monospace;color:#e0edf9;background:#10243a;border-radius:10px;padding:14px 16px;max-height:min(46vh,420px)}#clear{background:none;border:none;color:#536a7c;font-size:14px}#actions{margin-top:6px}
 @media(max-height:480px){header{display:none}section{margin:14px auto;padding:20px}}
 .confirm-layer{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:20px;background:#0b2238a8}.confirm-layer[hidden]{display:none}.confirm-box{width:min(100%,400px);padding:24px;border:1px solid #d4e1e5;border-radius:16px;background:#fff;box-shadow:0 20px 60px #071c2e55}.confirm-box h2{margin:0 0 12px;color:#153552;font-size:19px}.confirm-box p{margin:0 0 22px}.confirm-actions{display:flex;justify-content:flex-end;gap:10px}.confirm-actions button:last-child{color:#fff;background:#087168;border-color:#087168}.confirm-actions button:last-child:hover{background:#04574f}
 </style>
 </head>
 <body>
 <header><strong class="brand"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#087168"/><path d="M4 17h6l4-10 5 18 3-8h6" fill="none" stroke="white" stroke-width="2.3" stroke-linejoin="round"/></svg>EdgePick</strong><span id="state" role="status">正在连接</span></header>
-<nav aria-label="本机服务"><button id="home" aria-pressed="true">控制台</button><button id="manage" aria-pressed="false" disabled>管理页面</button><button id="open" disabled>浏览器打开 ↗</button></nav>
- <main id="panel"><section>
+<main><section>
  <div class="listen-card"><label for="port">监听地址</label>
  <div class="address"><span class="scope-switch" id="bind" role="group" aria-label="监听范围"><button type="button" data-bind="127.0.0.1" aria-pressed="true">本机</button><button type="button" data-bind="0.0.0.0" aria-pressed="false">全局</button></span><span>:</span><input id="port" inputmode="numeric" maxlength="5" required pattern="[0-9]{1,5}" disabled></div>
  <p id="hint">仅本机可访问。</p></div>
 <label class="autostart"><input id="autostart" type="checkbox" disabled><span><strong>打开应用时自动启动服务</strong><br>下次进入应用时沿用当前端口和监听范围</span></label>
-<button id="primary" disabled>启动服务</button><button id="stop" disabled>停止服务</button>
+<div class="row" id="actions"><span><button id="primary" disabled>启动服务</button><button id="stop" disabled>停止服务</button></span><button id="open" disabled>浏览器打开 ↗</button></div>
 <p id="error" role="alert"></p>
 <hr><div class="row"><h2>服务日志</h2><button id="clear" disabled>清空日志</button></div>
 <pre id="logs" tabindex="0">暂无日志</pre>
 </section></main>
-<div id="viewport" hidden></div>
 <div id="confirm-layer" class="confirm-layer" hidden><div id="confirm-box" class="confirm-box" role="dialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message" tabindex="-1"><h2 id="confirm-title">请确认</h2><p id="confirm-message"></p><div class="confirm-actions"><button id="confirm-cancel" type="button">取消</button><button id="confirm-ok" type="button">确定</button></div></div></div>
 <script>
 'use strict';
 const el=id=>document.getElementById(id);
 const bridge=window.EdgePick || (window.chrome && window.chrome.webview);
 const names={stopped:'已停止',starting:'正在启动',running:'运行中',stopping:'正在停止',error:'启动或运行失败'};
-const port=el('port'), bind=el('bind'), autostart=el('autostart'), logs=el('logs'), view=el('viewport');
-let running=false, lastPort, lastRect='', pendingManage=false, selectedBind='127.0.0.1', selectionDirty=false, confirmResolve=null, confirmReturnFocus=null;
+const port=el('port'), bind=el('bind'), autostart=el('autostart'), logs=el('logs');
+let running=false, lastPort, selectedBind='127.0.0.1', selectionDirty=false, confirmResolve=null, confirmReturnFocus=null;
 function send(type,fields={}) { if(bridge) bridge.postMessage(JSON.stringify({type,...fields})); }
-function bounds(reload=false){
-  const {x,y,width,height}=view.getBoundingClientRect();
-  const rect={visible:!view.hidden && width>0 && height>0,x,y,width,height,scale:window.devicePixelRatio||1,...(reload?{reload:true}:{})};
-  const key=JSON.stringify(rect);
-  if(lastRect!==key){lastRect=key;send('page',rect)}
-}
-function tab(show,reload=false){
-  if(!show) pendingManage=false;
-  view.hidden=!show; el('panel').hidden=show;
-  el('home').setAttribute('aria-pressed',String(!show));
-  el('manage').setAttribute('aria-pressed',String(show));
-  bounds(reload);
-}
 function updateHint(state){
-  el('hint').textContent=state==='running'?'服务运行中，修改端口或监听范围后请重启服务。':selectedBind==='0.0.0.0'?'将监听所有网络接口，启动后可供局域网访问。':'仅本机可访问，启动后可进入管理页面。';
+  el('hint').textContent=state==='running'?'服务运行中，修改端口或监听范围后请重启服务。':selectedBind==='0.0.0.0'?'将监听所有网络接口，启动后可供局域网访问。':'仅本机可访问，启动后可用浏览器打开管理页面。';
 }
 function closeConfirm(result){
   if(!confirmResolve)return;
@@ -87,7 +72,7 @@ window.edgeUpdate=s=>{
   bind.dataset.value=selectedBind; for(const b of bind.querySelectorAll('button')){b.setAttribute('aria-pressed',String(b.dataset.bind===selectedBind));b.disabled=busy}
   autostart.checked=!!s.autostart; autostart.disabled=busy;
   port.disabled=el('primary').disabled=busy;
-  el('manage').disabled=busy;el('open').disabled=el('stop').disabled=!running;
+  el('open').disabled=el('stop').disabled=!running;
   el('primary').textContent=running?'重启服务':'启动服务';
   updateHint(s.state);
   el('error').textContent=s.error||'';
@@ -95,9 +80,6 @@ window.edgeUpdate=s=>{
   const follow=logs.scrollTop+logs.clientHeight>=logs.scrollHeight-12;
   logs.textContent=s.logs.join('\n')||'暂无日志';
   if(follow) logs.scrollTop=logs.scrollHeight;
-  if(running && pendingManage){pendingManage=false;tab(true,true)}
-  else if(pendingManage&&(s.state==='error'||s.state==='stopped'))pendingManage=false;
-  if(!running && !view.hidden) tab(false);
 };
 el('primary').onclick=()=>{
   const n=validPort();if(!n)return;selectionDirty=true;send(running?'restart':'start',{port:n,bind:selectedBind});
@@ -114,14 +96,6 @@ bind.onclick=async e=>{
 };
 autostart.onchange=()=>send('autostart',{enabled:autostart.checked});
 for(const id of ['stop','clear','open']) el(id).onclick=()=>send(id);
-el('home').onclick=()=>tab(false);el('manage').onclick=async()=>{
-  if(running){tab(true);return}
-  if(!await askConfirm('管理页面尚未启动，是否启动服务并进入管理页面？','启动并进入管理页面'))return;
-  const n=validPort();if(!n)return;
-  pendingManage=true;selectionDirty=true;send('start',{port:n,bind:selectedBind});
-};
-window.addEventListener('resize',bounds);
-if(window.ResizeObserver)new ResizeObserver(bounds).observe(view);
 send('ready');
 </script>
 </body></html>

@@ -37,13 +37,24 @@ func (f Fetcher) Load(ctx context.Context, s config.Source, p config.Profile, li
 }
 
 func (f Fetcher) LoadWithPolicy(ctx context.Context, s config.Source, p config.Profile, limit int, seed int64, maxCacheAge time.Duration) (Parsed, string, error) {
-	parsed, warning, err := f.load(ctx, s, p, limit, seed, maxCacheAge)
+	return f.loadWithParser(ctx, s, p, maxCacheAge, func(data []byte) (Parsed, error) { return Parse(data, s, p, limit, seed) })
+}
+
+// LoadForJob caps this source independently of the final per-family limit.
+func (f Fetcher) LoadForJob(ctx context.Context, s config.Source, p config.Profile, sourceLimit, prefixLimit int, seed int64, maxCacheAge time.Duration) (Parsed, string, error) {
+	return f.loadWithParser(ctx, s, p, maxCacheAge, func(data []byte) (Parsed, error) {
+		return parse(data, s, p, prefixLimit, sourceLimit, seed)
+	})
+}
+
+func (f Fetcher) loadWithParser(ctx context.Context, s config.Source, p config.Profile, maxCacheAge time.Duration, parse func([]byte) (Parsed, error)) (Parsed, string, error) {
+	parsed, warning, err := f.load(ctx, s, maxCacheAge, parse)
 	if parsed.Report != nil {
 		parsed.Report.Family = p.Family
 		if saveErr := f.Store.WriteJSON(reportPath(s), parsed.Report); saveErr != nil {
 			if err == nil {
 				parsed.Report.Status, parsed.Report.FailureCategory = "report_write_failed", "storage"
-				parsed.Report.Message = "source report could not be saved"
+				parsed.Report.Message = "无法保存来源检查报告，请检查设备存储空间"
 				err = errors.New(parsed.Report.Message)
 			}
 		}
@@ -70,21 +81,21 @@ func (f Fetcher) Report(s config.Source) (*FetchReport, error) {
 	return &report, nil
 }
 
-func (f Fetcher) load(ctx context.Context, s config.Source, p config.Profile, limit int, seed int64, maxCacheAge time.Duration) (Parsed, string, error) {
+func (f Fetcher) load(ctx context.Context, s config.Source, maxCacheAge time.Duration, parse func([]byte) (Parsed, error)) (Parsed, string, error) {
 	now := time.Now().UTC()
 	report := FetchReport{SourceID: s.ID, SourceName: s.Name, CheckedAt: now}
 	if ctx.Err() != nil {
-		report.Status, report.FailureCategory, report.Message = "cancelled", "cancelled", "source check cancelled"
+		report.Status, report.FailureCategory, report.Message = "cancelled", "cancelled", "来源检查已取消"
 		return finishReport(Parsed{}, report, ctx.Err())
 	}
 	if s.Content != "" && s.URL == "" {
-		parsed, err := Parse([]byte(s.Content), s, p, limit, seed)
+		parsed, err := parse([]byte(s.Content))
 		report.Status = "local_content"
 		if errors.Is(err, ErrNoMatchingCandidates) {
-			report.Status, report.FailureCategory, report.Message = "no_matching_candidates", "no_match", "source has no candidates matching the selected family and ports"
+			report.Status, report.FailureCategory, report.Message = "no_matching_candidates", "no_match", ErrNoMatchingCandidates.Error()
 		}
 		if err != nil && !errors.Is(err, ErrNoMatchingCandidates) {
-			report.Status, report.FailureCategory, report.Message = "invalid_response", "source_response", "source content could not be parsed"
+			report.Status, report.FailureCategory, report.Message = "invalid_response", "source_response", "来源内容无法解析，请检查格式后重试"
 		}
 		return finishReport(parsed, report, err)
 	}
@@ -113,7 +124,7 @@ func (f Fetcher) load(ctx context.Context, s config.Source, p config.Profile, li
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.URL, nil)
 	if err != nil {
-		report.Status, report.FailureCategory, report.Message = "failed", "request", "source request could not be created"
+		report.Status, report.FailureCategory, report.Message = "failed", "request", "无法创建来源请求，请检查来源地址"
 		return finishReport(Parsed{}, report, err)
 	}
 	if cacheOK && cached.ETag != "" {
@@ -130,14 +141,14 @@ func (f Fetcher) load(ctx context.Context, s config.Source, p config.Profile, li
 		switch resp.StatusCode {
 		case http.StatusNotModified:
 			if !cacheOK {
-				requestErr = &sourceResponseError{message: "source returned HTTP 304 without a matching cache"}
+				requestErr = &sourceResponseError{message: "服务器返回 HTTP 304，但本机没有可用缓存"}
 			} else {
 				content, notModified = cached.Content, true
 			}
 		case http.StatusOK:
 			content, requestErr = io.ReadAll(io.LimitReader(resp.Body, (16<<20)+1))
 			if requestErr == nil && len(content) > 16<<20 {
-				requestErr = &sourceResponseError{message: "source response exceeds 16 MiB"}
+				requestErr = &sourceResponseError{message: "来源内容超过 16 MiB"}
 			}
 			newContent = requestErr == nil
 		default:
@@ -151,30 +162,30 @@ func (f Fetcher) load(ctx context.Context, s config.Source, p config.Profile, li
 	}
 	if requestErr != nil {
 		if ctx.Err() != nil {
-			report.Status, report.FailureCategory, report.Message = "cancelled", "cancelled", "source check cancelled"
+			report.Status, report.FailureCategory, report.Message = "cancelled", "cancelled", "来源检查已取消"
 			return finishReport(Parsed{}, report, ctx.Err())
 		}
 		category, message := sourceFailure(requestErr)
-		return f.cachedFallback(s, p, limit, seed, maxCacheAge, cached, cacheOK, checkedAt, report, category, message)
+		return cachedFallback(parse, maxCacheAge, cached, cacheOK, checkedAt, report, category, message)
 	}
 
-	parsed, parseErr := Parse(content, s, p, limit, seed)
+	parsed, parseErr := parse(content)
 	if ctx.Err() != nil {
-		report.Status, report.FailureCategory, report.Message = "cancelled", "cancelled", "source check cancelled"
+		report.Status, report.FailureCategory, report.Message = "cancelled", "cancelled", "来源检查已取消"
 		return finishReport(Parsed{}, report, ctx.Err())
 	}
 	if parseErr != nil && !errors.Is(parseErr, ErrNoMatchingCandidates) {
 		if newContent && cacheOK && cacheWithinAge(checkedAt, cached.FetchedAt, maxCacheAge) {
-			fallback, fallbackErr := Parse(cached.Content, s, p, limit, seed)
+			fallback, fallbackErr := parse(cached.Content)
 			if fallbackErr == nil {
 				report.Status, report.CacheUsed = "cache_invalid_response", true
 				report.CheckedAt = checkedAt
 				report.FailureCategory = "source_response"
-				report.Message = "source response was invalid; using previously validated cache"
-				return finishReport(fallback, report, nil, "source response invalid; using validated cache")
+				report.Message = "来源返回内容无效，已改用此前验证过的缓存"
+				return finishReport(fallback, report, nil, "来源返回内容无效，已使用此前验证过的缓存")
 			}
 		}
-		report.Status, report.FailureCategory, report.Message = "invalid_response", "source_response", "source response could not be parsed"
+		report.Status, report.FailureCategory, report.Message = "invalid_response", "source_response", "来源返回内容无法解析，请检查来源格式后重试"
 		report.CheckedAt = checkedAt
 		return finishReport(parsed, report, parseErr)
 	}
@@ -189,14 +200,14 @@ func (f Fetcher) load(ctx context.Context, s config.Source, p config.Profile, li
 		cached.ValidatedAt = checkedAt
 	}
 	if err = f.Store.WriteJSON(path, cached); err != nil {
-		report.Status, report.FailureCategory, report.Message = "cache_write_failed", "storage", "validated source cache could not be saved"
+		report.Status, report.FailureCategory, report.Message = "cache_write_failed", "storage", "已验证的来源缓存无法保存，请检查设备存储空间"
 		return finishReport(Parsed{}, report, err)
 	}
 	report.CheckedAt, report.ValidatedAt = checkedAt, timePointer(cached.ValidatedAt)
 	report.FetchedAt, report.CacheAgeSeconds = timePointer(cached.FetchedAt), secondsSince(checkedAt, cached.FetchedAt)
 	report.CacheUsed = notModified
 	if errors.Is(parseErr, ErrNoMatchingCandidates) {
-		report.Status, report.FailureCategory, report.Message = "no_matching_candidates", "no_match", "source has no candidates matching the selected family and ports"
+		report.Status, report.FailureCategory, report.Message = "no_matching_candidates", "no_match", ErrNoMatchingCandidates.Error()
 		return finishReport(parsed, report, parseErr)
 	} else if notModified {
 		report.Status = "not_modified"
@@ -206,33 +217,33 @@ func (f Fetcher) load(ctx context.Context, s config.Source, p config.Profile, li
 	return finishReport(parsed, report, nil)
 }
 
-func (f Fetcher) cachedFallback(s config.Source, p config.Profile, limit int, seed int64, maxAge time.Duration, cached Cache, cacheOK bool, checkedAt time.Time, report FetchReport, category, message string) (Parsed, string, error) {
+func cachedFallback(parse func([]byte) (Parsed, error), maxAge time.Duration, cached Cache, cacheOK bool, checkedAt time.Time, report FetchReport, category, message string) (Parsed, string, error) {
 	if !cacheOK || !cacheWithinAge(checkedAt, cached.FetchedAt, maxAge) {
 		report.Status, report.FailureCategory, report.Message = "failed", category, message
 		if cacheOK && maxAge > 0 && !cacheWithinAge(checkedAt, cached.FetchedAt, maxAge) {
-			report.FailureCategory, report.Message = "cache_expired", "validated source cache exceeds the configured maximum age"
+			report.FailureCategory, report.Message = "cache_expired", "来源缓存已超过设定时限，请检查网络并重新拉取来源"
 		}
 		return finishReport(Parsed{}, report, errors.New(report.Message))
 	}
-	parsed, err := Parse(cached.Content, s, p, limit, seed)
+	parsed, err := parse(cached.Content)
 	if errors.Is(err, ErrNoMatchingCandidates) {
-		report.Status, report.FailureCategory, report.Message = "no_matching_candidates", "no_match", "cached source has no candidates matching the selected family and ports"
+		report.Status, report.FailureCategory, report.Message = "no_matching_candidates", "no_match", "缓存中没有符合所选地址族和端口的候选，请调整连接目标或更换来源"
 		return finishReport(parsed, report, err)
 	}
 	if err != nil {
-		report.Status, report.FailureCategory, report.Message = "invalid_cache", "cache_invalid", "previous source cache is invalid"
+		report.Status, report.FailureCategory, report.Message = "invalid_cache", "cache_invalid", "此前保存的来源缓存无效，请重新拉取来源"
 		return finishReport(Parsed{}, report, err)
 	}
 	report.Status, report.CacheUsed = "cache_fallback", true
-	report.CheckedAt, report.FailureCategory, report.Message = checkedAt, category, message+"; using previously validated cache"
-	return finishReport(parsed, report, nil, "source unavailable; using validated cache")
+	report.CheckedAt, report.FailureCategory, report.Message = checkedAt, category, message+"；已改用此前验证过的缓存"
+	return finishReport(parsed, report, nil, "来源暂不可用，已使用此前验证过的缓存")
 }
 
 func finishReport(parsed Parsed, report FetchReport, err error, warnings ...string) (Parsed, string, error) {
 	if parsed.Candidates == nil {
 		parsed.Candidates = []model.Candidate{}
 	}
-	report.CandidateCount = len(parsed.Candidates)
+	report.CandidateCount = parsed.Matched
 	report.InvalidEntryCount = len(parsed.Diagnostics)
 	if parsed.GeneratedAt != "" {
 		if declared, parseErr := time.Parse(time.RFC3339, parsed.GeneratedAt); parseErr == nil {
@@ -254,27 +265,27 @@ func finishReport(parsed Parsed, report FetchReport, err error, warnings ...stri
 func sourceFailure(err error) (string, string) {
 	var status *httpStatusError
 	if errors.As(err, &status) {
-		return "http_status", "source returned HTTP " + strconv.Itoa(status.code)
+		return "http_status", "来源服务器返回 HTTP " + strconv.Itoa(status.code) + "，请稍后重试或检查来源地址"
 	}
 	var response *sourceResponseError
 	if errors.As(err, &response) {
-		return "source_response", response.message
+		return "source_response", "来源返回内容无法使用（" + response.message + "），请检查来源格式后重试"
 	}
 	var dns *net.DNSError
 	if errors.As(err, &dns) {
-		return "network", "source DNS lookup failed"
+		return "network", "来源域名解析失败，请检查网络或来源地址后重试"
 	}
 	var network net.Error
 	if errors.As(err, &network) && network.Timeout() {
-		return "network", "source request timed out"
+		return "network", "来源拉取超时，请检查网络后重试"
 	}
 	if errors.Is(err, syscall.ECONNREFUSED) {
-		return "network", "source connection was refused"
+		return "network", "无法连接来源服务器，请检查网络或稍后重试"
 	}
 	if errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EHOSTUNREACH) {
-		return "network", "source network is unreachable"
+		return "network", "当前网络无法访问来源，请检查网络后重试"
 	}
-	return "network", "source request failed"
+	return "network", "来源拉取失败，请检查网络或来源地址后重试"
 }
 
 type httpStatusError struct{ code int }

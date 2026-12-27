@@ -279,6 +279,7 @@ func serve(dir string, shellPort int, shellBind string) error {
 			}
 			a.RequestShutdown()
 		}()
+		go watchOperations(a)
 	}
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
@@ -302,6 +303,126 @@ func shellEndpointHost(bind string) string {
 	}
 	return bind
 }
+
+// watchOperations surfaces the newest record of the three operation log
+// categories the web console shows (updates, optimizations, schedules) onto the
+// shell's stdout so the native console renders them without extra clients.
+// It only emits a line when that category's newest entry changes.
+func watchOperations(a *app.App) {
+	ticker := time.NewTicker(3 * time.Second)
+	defer ticker.Stop()
+	last := map[string]string{}
+	emit := func(key, line string) {
+		if line != "" && last[key] != line {
+			last[key] = line
+			fmt.Println(line)
+		}
+	}
+	for {
+		select {
+		case <-a.Shutdown:
+			return
+		case <-ticker.C:
+		}
+		if list := a.Jobs.List(); len(list) > 0 {
+			j := list[0]
+			emit("jobs", "[优选任务] "+profileLabel(j.ProfileID)+" · "+jobStateText(j.State)+" · 保留 "+strconv.Itoa(j.ResultCount)+" · "+stamp(j.StartedAt)+errorSuffix(j.Error))
+		}
+		u := a.Updater.State()
+		if u.Phase == "" {
+			if hs, err := a.Updater.History(); err == nil && len(hs) > 0 {
+				u = hs[0]
+			}
+		}
+		if u.Phase != "" {
+			ver := u.Version
+			if u.PreviousVersion != "" {
+				ver = u.PreviousVersion + " → " + u.Version
+			}
+			when := u.ChangedAt
+			if when.IsZero() {
+				when = u.StartedAt
+			}
+			emit("update", "[程序更新] "+updatePhaseText(u.Phase)+" "+ver+" · "+stamp(when)+errorSuffix(u.Error))
+		}
+		var latest *schedulerEntry
+		for _, s := range a.Scheduler.List() {
+			if s.LastAt == nil {
+				continue
+			}
+			if latest == nil || s.LastAt.After(*latest.at) {
+				latest = &schedulerEntry{name: s.Name, at: s.LastAt, state: s.LastTrigger, manual: s.LastManual, err: s.LastError}
+				if s.LastExecution != nil {
+					latest.state = s.LastExecution.State
+				}
+			}
+		}
+		if latest != nil {
+			tag := "自动"
+			if latest.manual {
+				tag = "手动"
+			}
+			emit("schedules", "[定时任务] "+latest.name+"("+tag+") · "+scheduleStateText(latest.state)+" · "+stamp(*latest.at)+errorSuffix(latest.err))
+		}
+	}
+}
+
+type schedulerEntry struct {
+	name   string
+	at     *time.Time
+	state  string
+	manual bool
+	err    string
+}
+
+func profileLabel(id string) string {
+	switch id {
+	case "official":
+		return "官方优选"
+	case "relay":
+		return "中转优选"
+	}
+	return id
+}
+
+func stamp(t time.Time) string {
+	if t.IsZero() {
+		return "时间未知"
+	}
+	return t.Local().Format("2006-01-02 15:04:05")
+}
+
+func errorSuffix(err string) string {
+	if err = strings.TrimSpace(err); err == "" {
+		return ""
+	}
+	return " · " + err
+}
+
+func jobStateText(state string) string {
+	if text, ok := map[string]string{"queued": "等待中", "running": "执行中", "succeeded": "已完成", "partial": "部分完成", "failed": "失败", "cancelled": "已取消", "interrupted": "已中断", "expired": "记录已过期"}[state]; ok {
+		return text
+	}
+	return state
+}
+
+func updatePhaseText(phase string) string {
+	if text, ok := map[string]string{"idle": "空闲", "checking": "检查更新中", "downloading": "下载中", "verifying": "校验中", "installing": "安装中", "restarting": "重启中", "succeeded": "更新完成", "updated": "更新完成", "failed": "更新失败", "rolled_back": "已回滚", "interrupted": "已中断"}[phase]; ok {
+		return text
+	}
+	return phase
+}
+
+func scheduleStateText(state string) string {
+	if text, ok := map[string]string{"success": "触发成功", "failed": "触发失败", "skipped": "已跳过", "running": "执行中", "succeeded": "执行成功", "partial": "部分完成", "cancelled": "已取消", "interrupted": "已中断"}[state]; ok {
+		return text
+	}
+	if state == "" {
+		return "已执行"
+	}
+	return state
+}
+
 func menu(dir string, noColor bool) error {
 	reader := bufio.NewReader(os.Stdin)
 	for {

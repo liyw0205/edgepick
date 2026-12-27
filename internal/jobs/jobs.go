@@ -370,12 +370,22 @@ func (m *Manager) run(ctx context.Context, c config.Config, j Job, candidates []
 	if m.Families != nil {
 		ipv4, ipv6 = m.Families()
 	}
-	if p.Family == "ipv4" && !ipv4 || p.Family == "ipv6" && !ipv6 {
-		m.finish(j.ID, errors.New("no route for selected address family; previous results preserved"), 0)
+	if !ipv4 && !ipv6 || p.Family == "ipv4" && !ipv4 || p.Family == "ipv6" && !ipv6 {
+		m.finish(j.ID, errors.New("所选地址族当前没有可用网络：已保留上次结果。请检查设备网络或切换 IPv4/IPv6 后重试。"), 0)
 		return
 	}
 	var sourceReports []model.SourceReport
 	if j.OriginRunID == "" {
+		available := p
+		if p.Family == "dual" {
+			if !ipv4 {
+				available.Family = "ipv6"
+				warnings = append(warnings, "当前 IPv4 网络不可用，已跳过 IPv4 候选")
+			} else if !ipv6 {
+				available.Family = "ipv4"
+				warnings = append(warnings, "当前 IPv6 网络不可用，已跳过 IPv6 候选")
+			}
+		}
 		selected := map[string]bool{}
 		for _, id := range p.SourceIDs {
 			selected[id] = true
@@ -392,26 +402,22 @@ func (m *Manager) run(ctx context.Context, c config.Config, j Job, candidates []
 				continue
 			}
 			// Avoid downloading an unselected address family's official list.
-			if s.ID == "official-v6" && p.Family == "ipv4" || s.ID == "official-v4" && p.Family == "ipv6" {
+			if s.ID == "official-v6" && available.Family == "ipv4" || s.ID == "official-v4" && available.Family == "ipv6" {
 				continue
 			}
 			selectedSources = append(selectedSources, s)
 		}
 		if len(selectedSources) == 0 {
-			m.finish(j.ID, errors.New("no enabled sources selected; previous results preserved"), 0)
+			m.finish(j.ID, errors.New("没有启用可用来源：已保留上次结果。请在来源设置中启用至少一个来源。"), 0)
 			return
 		}
 		m.edit(j.ID, func(job *Job) { job.Counts.SourcesSelected = len(selectedSources) })
-		sourceLimit := options.CandidateLimitPerFamily
-		if j.ProfileID == "relay" {
-			sourceLimit = (options.CandidateLimitPerFamily + len(selectedSources) - 1) / len(selectedSources)
-		}
-		if sourceLimit < 1 {
-			sourceLimit = 1
-		}
-		for _, s := range selectedSources {
+		// CIDR lists must be sampled before expanding to endpoints. Explicit
+		// source rows are considered in full before the global family cap.
+		prefixLimit := min(options.SourceCandidateLimit, options.CandidateLimitPerFamily)
+		for i, s := range selectedSources {
 			maxCacheAge := time.Duration(options.SourceCacheMaxAgeHours) * time.Hour
-			parsed, warning, err := m.Fetcher.LoadWithPolicy(ctx, s, p, sourceLimit, seed, maxCacheAge)
+			parsed, warning, err := m.Fetcher.LoadForJob(ctx, s, available, options.SourceCandidateLimit, prefixLimit, seed+int64(i), maxCacheAge)
 			m.edit(j.ID, func(job *Job) {
 				if err == nil {
 					job.Counts.SourcesSucceeded++
@@ -421,7 +427,7 @@ func (m *Manager) run(ctx context.Context, c config.Config, j Job, candidates []
 				if parsed.Report != nil && parsed.Report.CacheUsed {
 					job.Counts.SourcesCached++
 				}
-				job.Counts.ParsedCandidates += len(parsed.Candidates)
+				job.Counts.ParsedCandidates += parsed.Matched
 			})
 			if parsed.Report != nil {
 				sourceReports = append(sourceReports, *parsed.Report)
@@ -435,36 +441,23 @@ func (m *Manager) run(ctx context.Context, c config.Config, j Job, candidates []
 					m.finish(j.ID, ctx.Err(), 0)
 					return
 				}
-				warnings = append(warnings, s.Name+": "+err.Error())
+				warnings = append(warnings, s.Name+"："+err.Error())
 				continue
 			}
 			if warning != "" {
-				warnings = append(warnings, s.Name+": "+warning)
+				warnings = append(warnings, s.Name+"："+warning)
 			}
 			if len(parsed.Diagnostics) > 0 {
-				warnings = append(warnings, fmt.Sprintf("%s: ignored %d invalid entries", s.Name, len(parsed.Diagnostics)))
+				warnings = append(warnings, fmt.Sprintf("%s：已跳过 %d 条无效记录", s.Name, len(parsed.Diagnostics)))
 			}
-			for _, candidate := range parsed.Candidates {
-				if !ipv4 && candidate.IP.Is4() || !ipv6 && candidate.IP.Is6() {
-					continue
-				}
-				candidates = append(candidates, candidate)
-			}
-		}
-		if p.Family == "dual" {
-			if !ipv4 {
-				warnings = append(warnings, "IPv4 route unavailable; IPv4 candidates skipped")
-			}
-			if !ipv6 {
-				warnings = append(warnings, "IPv6 route unavailable; IPv6 candidates skipped")
-			}
+			candidates = append(candidates, parsed.Candidates...)
 		}
 		candidates = source.LimitFamilies(candidates, options.CandidateLimitPerFamily, seed)
 	}
 	m.edit(j.ID, func(job *Job) { job.Counts.Candidates = len(candidates) })
 	if len(candidates) == 0 {
 		m.edit(j.ID, func(job *Job) { job.Warnings = warnings })
-		message := "no candidates; previous results preserved"
+		message := "本次未获取到可用候选（已保留上次结果）"
 		var details []string
 		for _, warning := range warnings {
 			if warning = strings.TrimSpace(warning); warning != "" {
@@ -472,7 +465,9 @@ func (m *Manager) run(ctx context.Context, c config.Config, j Job, candidates []
 			}
 		}
 		if len(details) > 0 {
-			message += ": " + strings.Join(details, "; ")
+			message += "：" + strings.Join(details, "；")
+		} else {
+			message += "。请检查来源和连接目标后重试。"
 		}
 		m.finish(j.ID, errors.New(message), 0)
 		return
@@ -526,9 +521,9 @@ func (m *Manager) complete(ctx context.Context, c config.Config, j Job, snapshot
 		job.Counts.Filtered = job.Counts.ProbePassed - len(results)
 	})
 	if len(results) == 0 {
-		message := "no endpoint passed validation; previous results preserved"
+		message := "没有端点通过最终校验（已保留上次结果）。请检查网络、端口和来源配置后重试。"
 		if downloadReport != nil && downloadReport.Eligible > 0 {
-			message = fmt.Sprintf("no endpoint passed download validation (%s); previous results preserved", downloadReport.StopReason)
+			message = fmt.Sprintf("没有端点通过下载测试（已保留上次结果；%s）。请检查下载源和网络后重试。", downloadStopReason(downloadReport.StopReason))
 		}
 		m.finish(j.ID, errors.New(message), 0)
 		return
@@ -572,6 +567,18 @@ func (m *Manager) complete(ctx context.Context, c config.Config, j Job, snapshot
 		}
 	}
 	m.finish(j.ID, publicationErr, len(results))
+}
+
+func downloadStopReason(reason string) string {
+	labels := map[string]string{
+		"source_unavailable": "测速源预检失败", "no_endpoint_passed": "没有端点通过测试", "rate_limited": "测速源限流",
+		"byte_budget": "达到任务流量上限", "time_budget": "达到任务时间上限", "candidate_limit": "达到候选测试数量上限",
+		"cancelled": "任务已取消", "complete": "测速完成", "byte_limit": "达到单端点流量上限", "time_limit": "达到单端点采样时限",
+	}
+	if label, ok := labels[reason]; ok {
+		return label
+	}
+	return "下载测试未通过"
 }
 
 func (m *Manager) publishSubscriptions(ctx context.Context, c config.Config, j Job) error {

@@ -29,11 +29,12 @@ type Parsed struct {
 	Diagnostics []Diagnostic      `json:"diagnostics"`
 	GeneratedAt string            `json:"generatedAt,omitempty"`
 	Report      *FetchReport      `json:"report,omitempty"`
+	Matched     int               `json:"-"` // unique matched endpoints before source sampling
 }
 
 var (
 	ErrInvalidResponse      = errors.New("source response is invalid")
-	ErrNoMatchingCandidates = errors.New("source contains no candidates matching the selected family and ports")
+	ErrNoMatchingCandidates = errors.New("来源中没有符合所选地址族和端口的候选，请调整连接目标或更换来源")
 )
 
 func allowsFamily(ip netip.Addr, family string) bool {
@@ -51,6 +52,10 @@ func selectedPorts(p config.Profile) map[int]string {
 }
 
 func Parse(content []byte, s config.Source, p config.Profile, limit int, seed int64) (Parsed, error) {
+	return parse(content, s, p, limit, 0, seed)
+}
+
+func parse(content []byte, s config.Source, p config.Profile, limit, sourceLimit int, seed int64) (Parsed, error) {
 	if s.Kind != "official" && s.Kind != "relay-json" && s.Kind != "text" && s.Kind != "csv" {
 		return Parsed{}, errors.New("unknown source adapter")
 	}
@@ -62,6 +67,13 @@ func Parse(content []byte, s config.Source, p config.Profile, limit int, seed in
 	ports := selectedPorts(p)
 	ipSeen := map[netip.Addr]bool{}
 	familyCounts := map[bool]int{}
+	type endpoint struct {
+		ip   netip.Addr
+		port int
+	}
+	seen := map[endpoint]struct{}{}
+	rng := rand.New(rand.NewSource(seed))
+	sourceIDs := []string{s.ID}
 	add := func(ip netip.Addr, declared []int, scheme, remark, country string) {
 		ip = ip.Unmap()
 		if !ip.IsValid() || ip.Zone() != "" || !allowsFamily(ip, p.Family) {
@@ -77,6 +89,23 @@ func Parse(content []byte, s config.Source, p config.Profile, limit int, seed in
 		}
 		for _, n := range chosen {
 			if selected, ok := ports[n]; ok && (scheme == "" || scheme == selected) {
+				candidate := model.Candidate{IP: ip, Port: n, Scheme: selected, SourceIDs: sourceIDs, Remark: remark, Country: country}
+				if sourceLimit > 0 {
+					key := endpoint{ip, n}
+					if _, duplicate := seen[key]; duplicate {
+						continue
+					}
+					seen[key] = struct{}{}
+					result.Matched++
+					// Reservoir sampling gives every distinct endpoint a chance
+					// without storing the full expanded endpoint list.
+					if len(result.Candidates) < sourceLimit {
+						result.Candidates = append(result.Candidates, candidate)
+					} else if slot := rng.Intn(result.Matched); slot < sourceLimit {
+						result.Candidates[slot] = candidate
+					}
+					continue
+				}
 				if !ipSeen[ip] {
 					if familyCounts[ip.Is4()] >= limit {
 						return
@@ -84,7 +113,7 @@ func Parse(content []byte, s config.Source, p config.Profile, limit int, seed in
 					ipSeen[ip] = true
 					familyCounts[ip.Is4()]++
 				}
-				result.Candidates = append(result.Candidates, model.Candidate{IP: ip, Port: n, Scheme: selected, SourceIDs: []string{s.ID}, Remark: remark, Country: country})
+				result.Candidates = append(result.Candidates, candidate)
 			}
 		}
 	}
@@ -106,7 +135,9 @@ func Parse(content []byte, s config.Source, p config.Profile, limit int, seed in
 			return result, fmt.Errorf("%w: relay JSON requires a data array", ErrInvalidResponse)
 		}
 		result.GeneratedAt = document.GeneratedAt
-		rand.New(rand.NewSource(seed)).Shuffle(len(document.Data), func(i, j int) { document.Data[i], document.Data[j] = document.Data[j], document.Data[i] })
+		if sourceLimit == 0 {
+			rng.Shuffle(len(document.Data), func(i, j int) { document.Data[i], document.Data[j] = document.Data[j], document.Data[i] })
+		}
 		for i, row := range document.Data {
 			ip, err := netip.ParseAddr(row.IP)
 			valid := err == nil && ip.Zone() == "" && len(row.Ports) > 0 && len(row.Ports) <= 32
@@ -217,7 +248,10 @@ func Parse(content []byte, s config.Source, p config.Profile, limit int, seed in
 			add(ip, nil, "", "", "")
 		}
 	}
-	result.Candidates = Deduplicate(result.Candidates)
+	if sourceLimit == 0 {
+		result.Candidates = Deduplicate(result.Candidates)
+		result.Matched = len(result.Candidates)
+	}
 	if len(result.Candidates) == 0 {
 		if validEntries == 0 && (len(result.Diagnostics) > 0 || len(strings.TrimSpace(string(content))) == 0) {
 			return result, ErrInvalidResponse
@@ -296,6 +330,24 @@ func Deduplicate(candidates []model.Candidate) []model.Candidate {
 		}
 		index[key] = len(out)
 		out = append(out, c)
+	}
+	return out
+}
+
+// SampleCandidates randomly limits an already expanded candidate slice. It is
+// kept as a public utility for callers that need deterministic post-processing.
+func SampleCandidates(input []model.Candidate, limit int, seed int64) []model.Candidate {
+	if limit <= 0 || len(input) <= limit {
+		return input
+	}
+	indices := make([]int, len(input))
+	for i := range indices {
+		indices[i] = i
+	}
+	rand.New(rand.NewSource(seed)).Shuffle(len(indices), func(i, j int) { indices[i], indices[j] = indices[j], indices[i] })
+	out := make([]model.Candidate, 0, limit)
+	for _, index := range indices[:limit] {
+		out = append(out, input[index])
 	}
 	return out
 }

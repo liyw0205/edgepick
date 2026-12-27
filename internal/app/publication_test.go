@@ -19,6 +19,7 @@ func publicationFixture(t *testing.T) (*App, config.Config) {
 	}
 	t.Cleanup(func() { a.Close() })
 	c := a.Config()
+	c.Optimization.Download.Enabled = false
 	c.Optimization.VerifyWSBeforePublish = false
 	c.Edgetunnel = config.Edgetunnel{Host: "worker.example.net", UUID: "12345678-1234-4234-8234-123456789abc", WSPath: "/ws"}
 	c.Sources = []config.Source{{ID: "fixture", Name: "Fixture", Kind: "text", Content: "192.0.2.1:443", Enabled: true}}

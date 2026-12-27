@@ -41,6 +41,7 @@ type Optimization struct {
 	SortMetric              string          `json:"sortMetric"`
 	VerifyWSBeforePublish   bool            `json:"verifyWsBeforePublish"`
 	CandidateLimitPerFamily int             `json:"candidateLimitPerFamily"`
+	SourceCandidateLimit    int             `json:"sourceCandidateLimit"`
 	SourceCacheMaxAgeHours  int             `json:"sourceCacheMaxAgeHours"`
 	Download                DownloadOptions `json:"download"`
 }
@@ -80,7 +81,7 @@ func Default() Config {
 		SchemaVersion: 2, Revision: 1, Server: Server{Bind: "127.0.0.1", Port: 19199},
 		Edgetunnel:   Edgetunnel{WSPath: "/"},
 		Update:       updater.ChannelSettings{Channel: "auto"},
-		Optimization: Optimization{ActiveProfile: "official", Workers: 64, Samples: 3, ConnectTimeoutMs: 2000, ProbeTimeoutMs: 5000, TopN: 100, PerRegionLimit: 10, SortMetric: "tcpMeanMs", VerifyWSBeforePublish: true, CandidateLimitPerFamily: 8192},
+		Optimization: Optimization{ActiveProfile: "official", Workers: 64, Samples: 3, ConnectTimeoutMs: 2000, ProbeTimeoutMs: 5000, TopN: 100, PerRegionLimit: 10, SortMetric: "tcpMeanMs", VerifyWSBeforePublish: false, CandidateLimitPerFamily: 8192, SourceCandidateLimit: 5000, Download: DownloadOptions{Enabled: true}},
 		Profiles: map[string]Profile{
 			"official": {Family: "ipv4", HTTPPorts: []int{}, HTTPSPorts: []int{443, 8443}, SourceIDs: []string{"official-v4", "official-v6"}, RespectDeclaredPorts: true},
 			"relay":    {Family: "ipv4", HTTPPorts: []int{}, HTTPSPorts: []int{443, 8443}, SourceIDs: []string{"builtin-relay"}, RespectDeclaredPorts: true},
@@ -162,6 +163,9 @@ func (c Config) Validate() error {
 	o := c.Optimization
 	if err := o.Download.Validate(); err != nil {
 		return err
+	}
+	if o.SourceCandidateLimit < 1 || o.SourceCandidateLimit > 1000000 {
+		return errors.New("来源候选上限必须为 1 至 1000000 的整数")
 	}
 	if o.Workers < 1 || o.Workers > 512 || o.Samples < 1 || o.Samples > 10 || o.TopN < 1 || o.TopN > 1000 || o.CandidateLimitPerFamily < 1 || o.CandidateLimitPerFamily > 65536 {
 		return errors.New("workers/samples/topN/candidate limit out of range")

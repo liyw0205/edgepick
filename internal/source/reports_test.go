@@ -160,9 +160,9 @@ func TestSourceFailureExplainsSafeNetworkCauses(t *testing.T) {
 		err  error
 		want string
 	}{
-		{"dns", &net.DNSError{Err: "no such host", Name: "private.example"}, "source DNS lookup failed"},
-		{"timeout", &url.Error{Op: "Get", URL: "https://user:secret@private.example", Err: context.DeadlineExceeded}, "source request timed out"},
-		{"refused", errors.Join(errors.New("wrapped"), syscall.ECONNREFUSED), "source connection was refused"},
+		{"dns", &net.DNSError{Err: "no such host", Name: "private.example"}, "来源域名解析失败，请检查网络或来源地址后重试"},
+		{"timeout", &url.Error{Op: "Get", URL: "https://user:secret@private.example", Err: context.DeadlineExceeded}, "来源拉取超时，请检查网络后重试"},
+		{"refused", errors.Join(errors.New("wrapped"), syscall.ECONNREFUSED), "无法连接来源服务器，请检查网络或稍后重试"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			_, message := sourceFailure(test.err)

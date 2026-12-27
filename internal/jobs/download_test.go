@@ -79,7 +79,7 @@ func TestDownloadJobPersistsEvidenceAndKeepsPreviousOnFailure(t *testing.T) {
 	}
 	unavailable.Store(true)
 	failed := run()
-	if failed.State != "failed" || failed.Download.StopReason != "no_endpoint_passed" || !strings.Contains(failed.Error, "download validation (no_endpoint_passed)") || failed.Download.Failed != 1 || len(failed.Download.Items) != 1 {
+	if failed.State != "failed" || failed.Download.StopReason != "no_endpoint_passed" || !strings.Contains(failed.Error, "没有端点通过下载测试") || failed.Download.Failed != 1 || len(failed.Download.Items) != 1 {
 		t.Fatalf("failed preflight: %+v", failed)
 	}
 	current, _ := m.Results("relay", "")

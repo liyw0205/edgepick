@@ -39,6 +39,8 @@ func TestOptimizePublishCLIExitCodeAndSavedResults(t *testing.T) {
 	}
 	defer a.Close()
 	c := a.Config()
+	c.Optimization.Download.Enabled = false
+	c.Optimization.VerifyWSBeforePublish = true
 	c.Edgetunnel.Host, c.Edgetunnel.UUID = "worker.example.net", "12345678-1234-4234-8234-123456789abc"
 	c.Sources = append(c.Sources, config.Source{ID: "fixture", Name: "Fixture", Kind: "text", Content: "192.0.2.1:443", Enabled: true})
 	p := c.Profiles["relay"]

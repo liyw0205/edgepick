@@ -31,6 +31,7 @@ func TestTaskSnapshotsConflictsAndFailurePreservation(t *testing.T) {
 	defer m.Close()
 	m.Families = func() (bool, bool) { return true, true }
 	c := config.Default()
+	c.Optimization.Download.Enabled = false
 	c.Sources = []config.Source{{ID: "local", Name: "Local", Kind: "text", Content: "192.0.2.1:443\n192.0.2.1:8443\n192.0.2.2:443", Enabled: true}}
 	p := c.Profiles["relay"]
 	p.SourceIDs = []string{"local"}
@@ -146,6 +147,7 @@ func TestBuiltInTraceProbeDoesNotDependOnTunnel(t *testing.T) {
 			defer m.Close()
 			m.Families = func() (bool, bool) { return true, true }
 			c := config.Default()
+			c.Optimization.Download.Enabled = false
 			c.Optimization.ActiveProfile = "relay"
 			c.Optimization.Samples = 1
 			c.Sources = []config.Source{{ID: "fixture", Kind: "text", Content: strings.TrimPrefix(fixture.URL, "http://"), Enabled: true}}
@@ -192,6 +194,7 @@ func TestRegionQuotaAppliedToPublishedSnapshotsAndExport(t *testing.T) {
 				defer m.Close()
 				m.Families = func() (bool, bool) { return true, true }
 				c := config.Default()
+				c.Optimization.Download.Enabled = false
 				c.Optimization.ActiveProfile = profile
 				c.Optimization.TopN = 50
 				c.Optimization.PerRegionLimit = quota
@@ -278,6 +281,7 @@ func TestDualStackWithOneRoute(t *testing.T) {
 			defer m.Close()
 			m.Families = func() (bool, bool) { return v4, !v4 }
 			c := config.Default()
+			c.Optimization.Download.Enabled = false
 			c.Sources = []config.Source{{ID: "fixture", Name: "Fixture", Kind: "text", Content: "192.0.2.1:443\n[2001:db8::1]:443", Enabled: true}}
 			p := c.Profiles["relay"]
 			p.Family = "dual"

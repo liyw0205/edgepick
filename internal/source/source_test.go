@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/liyw0205/edgepick/internal/config"
+	"github.com/liyw0205/edgepick/internal/model"
 	"github.com/liyw0205/edgepick/internal/store"
 )
 
@@ -69,6 +70,25 @@ func TestTextCSVAndBoundedSampling(t *testing.T) {
 	}
 	if v4 := SamplePrefixes([]netip.Prefix{netip.MustParsePrefix("192.0.2.7/32")}, "ipv4", 8192, 1); len(v4) != 1 || v4[0].String() != "192.0.2.7" {
 		t.Fatal("small prefix failed")
+	}
+}
+
+func TestSampleCandidatesUsesIndependentRandomSourceCap(t *testing.T) {
+	input := make([]model.Candidate, 10000)
+	for i := range input {
+		input[i] = model.Candidate{IP: netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)})}
+	}
+	one := SampleCandidates(input, 5000, 99)
+	two := SampleCandidates(input, 5000, 99)
+	if len(one) != 5000 || !reflect.DeepEqual(one, two) {
+		t.Fatalf("source sample limit or seed determinism failed: %d", len(one))
+	}
+	if got := SampleCandidates(input[:10], 5000, 99); len(got) != 10 {
+		t.Fatalf("small source was unexpectedly truncated: %d", len(got))
+	}
+	other := SampleCandidates(input, 5000, 100)
+	if reflect.DeepEqual(one, other) {
+		t.Fatal("different job seeds produced the same sample")
 	}
 }
 func TestFetchCacheAndFailurePreservation(t *testing.T) {

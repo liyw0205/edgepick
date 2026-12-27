@@ -4,7 +4,7 @@ const config = {
   schemaVersion: 2, revision: 1,
   server: { bind: '0.0.0.0', port: 19199, publicBaseUrl: '' },
   edgetunnel: { host: 'long-hostname-for-responsive-layout.example.com', wsPath: '/very-long-path?ed=2560&key='+ 'x'.repeat(120), serverName: '' }, uuidConfigured: false,
-  optimization: { activeProfile: 'official', workers: 64, samples: 3, connectTimeoutMs: 2000, probeTimeoutMs: 5000, topN: 100, perRegionLimit: 10, maxLossPercent: 0, sortMetric: 'tcpMeanMs', verifyWsBeforePublish: true, candidateLimitPerFamily: 8192, sourceCacheMaxAgeHours: 0 },
+  optimization: { activeProfile: 'official', workers: 64, samples: 3, connectTimeoutMs: 2000, probeTimeoutMs: 5000, topN: 100, perRegionLimit: 10, maxLossPercent: 0, sortMetric: 'tcpMeanMs', verifyWsBeforePublish: true, candidateLimitPerFamily: 8192, sourceCandidateLimit: 5000, sourceCacheMaxAgeHours: 0 },
   profiles: { official: { family: 'ipv4', httpPorts: [], httpsPorts: [443, 8443], sourceIds: ['official-v4', 'official-v6'], respectDeclaredPorts: true }, relay: { family: 'ipv4', httpPorts: [], httpsPorts: [443, 8443], sourceIds: ['builtin-relay'], respectDeclaredPorts: true } },
   sources: [],
   update: {channel:'auto'},
@@ -34,7 +34,8 @@ for(const width of [320,390,1440]) {
     await excludeDialog.getByRole('button',{name:/应用选择/}).click()
     await page.getByLabel('所选指标延迟上限').fill('150')
     await page.locator('summary').filter({hasText:'下载测试'}).click()
-    await expect(page.getByRole('switch',{name:'启用下载测试'})).not.toBeChecked()
+    await expect(page.getByRole('switch',{name:'启用下载测试'})).toBeChecked()
+    await page.getByRole('switch',{name:'启用下载测试'}).uncheck()
     await expect(page.getByLabel('任务正文总预算')).toBeDisabled()
     await page.getByRole('switch',{name:'启用下载测试'}).check()
     await expect(page.getByLabel('测速文件 URL')).toHaveValue('')

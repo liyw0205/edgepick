@@ -45,3 +45,14 @@ func TestRegionAndLatencyValidationAndClone(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDefaultEnablesDownloadAndSourceCandidateLimit(t *testing.T) {
+	c := Default()
+	if !c.Optimization.Download.Enabled || c.Optimization.SourceCandidateLimit < 1 {
+		t.Fatalf("unexpected new defaults: %+v", c.Optimization)
+	}
+	c.Optimization.Download.Enabled = false
+	if err := c.Validate(); err != nil || c.Optimization.Download.Enabled {
+		t.Fatalf("saved download opt-out was not preserved: %v", err)
+	}
+}

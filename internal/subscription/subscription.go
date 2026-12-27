@@ -401,62 +401,6 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (out
 	sort.SliceStable(results, func(i, j int) bool {
 		return subscriptionLess(results[i], results[j], metric, inherit)
 	})
-	if c.Optimization.VerifyWSBeforePublish {
-		type verified struct {
-			r   model.Result
-			ok  bool
-			err error
-		}
-		out := make([]verified, len(results))
-		work := make(chan int)
-		var wg sync.WaitGroup
-		for w := 0; w < c.Optimization.Workers && w < len(results); w++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for i := range work {
-					r := results[i]
-					err := m.Verify(ctx, r.Candidate, c.Optimization, c.Edgetunnel)
-					r.WSVerified = err == nil
-					out[i] = verified{r, err == nil, err}
-				}
-			}()
-		}
-		report.Diagnostics = &model.ProbeDiagnostics{}
-		collect := func() {
-			for _, v := range out {
-				if v.r.IP.IsValid() {
-					report.WSAttempted++
-					if v.ok {
-						report.WSPassed++
-					}
-					optimizer.RecordProbe(report.Diagnostics, v.r.Candidate, nil, v.err)
-				}
-			}
-		}
-		for i := range results {
-			select {
-			case work <- i:
-			case <-ctx.Done():
-				close(work)
-				wg.Wait()
-				collect()
-				return s, ctx.Err()
-			}
-		}
-		close(work)
-		wg.Wait()
-		collect()
-		results = nil
-		for _, v := range out {
-			if v.ok {
-				results = append(results, v.r)
-			}
-		}
-	}
-	if ctx.Err() != nil {
-		return s, ctx.Err()
-	}
 	// Only distinct, WS-valid nodes consume profile and regional retention slots.
 	profileCounts, regionCounts := map[string]int{}, map[string]map[string]int{}
 	seen := map[string]bool{}
@@ -466,21 +410,21 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (out
 	if sni == "" {
 		sni = c.Edgetunnel.Host
 	}
-	for _, r := range results {
+	addNode := func(r model.Result) {
 		ip := r.IP.Unmap().String()
 		key := ip + "/" + r.Scheme
 		if seen[key] {
-			continue
+			return
 		}
 		options := limits[r.Source]
 		if options.TopN > 0 && profileCounts[r.Source] >= options.TopN {
-			continue
+			return
 		}
 		if regionCounts[r.Source] == nil {
 			regionCounts[r.Source] = map[string]int{}
 		}
 		if options.PerRegionLimit > 0 && regionCounts[r.Source][r.Region] >= options.PerRegionLimit {
-			continue
+			return
 		}
 		seen[key] = true
 		profileCounts[r.Source]++
@@ -496,8 +440,89 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (out
 			node.SortValue = optimizer.Metric(r, metric)
 		}
 		nodes = append(nodes, node)
-		if len(nodes) >= s.NodeLimit {
-			break
+	}
+	if c.Optimization.VerifyWSBeforePublish {
+		// Verify in ordered batches, filling the publishable node set as results
+		// arrive and stopping as soon as the subscription is full. Caching verdicts
+		// is intentionally avoided: a stale success would mask a later edge outage.
+		report.Diagnostics = &model.ProbeDiagnostics{}
+		// WS verification only needs a fast handshake, so cap its timeouts below
+		// the full latency-probe values to cut the slow-endpoint tail.
+		verifyOptions := c.Optimization
+		if verifyOptions.ProbeTimeoutMs > 3000 {
+			verifyOptions.ProbeTimeoutMs = 3000
+		}
+		if verifyOptions.ConnectTimeoutMs > 1500 {
+			verifyOptions.ConnectTimeoutMs = 1500
+		}
+		batch := max(c.Optimization.Workers, s.NodeLimit)
+		if batch < 1 {
+			batch = 1
+		}
+		type verified struct {
+			r   model.Result
+			ok  bool
+			err error
+		}
+		for start := 0; start < len(results) && len(nodes) < s.NodeLimit; start += batch {
+			group := results[start:min(start+batch, len(results))]
+			out := make([]verified, len(group))
+			work := make(chan int)
+			var wg sync.WaitGroup
+			for w := 0; w < c.Optimization.Workers && w < len(group); w++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					for i := range work {
+						r := group[i]
+						err := m.Verify(ctx, r.Candidate, verifyOptions, c.Edgetunnel)
+						r.WSVerified = err == nil
+						out[i] = verified{r, err == nil, err}
+					}
+				}()
+			}
+			aborted := false
+			for i := range group {
+				select {
+				case work <- i:
+				case <-ctx.Done():
+					aborted = true
+				}
+				if aborted {
+					break
+				}
+			}
+			close(work)
+			wg.Wait()
+			for _, v := range out {
+				if !v.r.IP.IsValid() {
+					continue
+				}
+				report.WSAttempted++
+				if v.ok {
+					report.WSPassed++
+				}
+				optimizer.RecordProbe(report.Diagnostics, v.r.Candidate, nil, v.err)
+			}
+			for _, v := range out {
+				if !v.ok {
+					continue
+				}
+				addNode(v.r)
+				if len(nodes) >= s.NodeLimit {
+					break
+				}
+			}
+			if ctx.Err() != nil {
+				return s, ctx.Err()
+			}
+		}
+	} else {
+		for _, r := range results {
+			addNode(r)
+			if len(nodes) >= s.NodeLimit {
+				break
+			}
 		}
 	}
 	report.Nodes = len(nodes)

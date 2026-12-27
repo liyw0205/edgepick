@@ -58,6 +58,7 @@ func TestDownloadResumeAfterRestartSkipsCachedSourceAndProbe(t *testing.T) {
 		return model.Result{Candidate: candidate, TraceVerified: true, Colo: "HKG", TCPMeanMs: float64(candidate.IP.As4()[3])}, nil
 	}
 	c := config.Default()
+	c.Optimization.Download.Enabled = false
 	c.Sources = []config.Source{{ID: "fixture", Name: "Cloudflare IPv4", Kind: "text", URL: sourceFixture.URL, Enabled: true}}
 	p := c.Profiles["relay"]
 	p.SourceIDs, p.HTTPPorts, p.HTTPSPorts = []string{"fixture"}, []int{80}, nil
@@ -81,7 +82,7 @@ func TestDownloadResumeAfterRestartSkipsCachedSourceAndProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 	failed := awaitRetest(t, m, start.ID)
-	if failed.State != "failed" || failed.DownloadResumeUntil == nil || failed.Download.Failed != 2 || !strings.Contains(strings.Join(failed.Warnings, " "), "source unavailable; using validated cache") {
+	if failed.State != "failed" || failed.DownloadResumeUntil == nil || failed.Download.Failed != 2 || !strings.Contains(strings.Join(failed.Warnings, " "), "已使用此前验证过的缓存") {
 		t.Fatalf("cache warning blocked pipeline or checkpoint missing: %+v", failed)
 	}
 	previous, _ := m.Results("relay", "")

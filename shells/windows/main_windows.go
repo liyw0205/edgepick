@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -49,10 +48,9 @@ type message struct {
 
 type application struct {
 	*service
-	hwnd          uintptr
-	console, page *edge.Chromium
-	loaded        string
-	closing       bool
+	hwnd    uintptr
+	console *edge.Chromium
+	closing bool
 }
 
 func wide(s string) *uint16 {
@@ -126,29 +124,28 @@ func run() error {
 	a.hwnd = hwnd
 	// Separate WebViews: only the bundled about:blank document has a
 	// native message bridge. Never inject management content into it.
-	for _, target := range []**edge.Chromium{&a.console, &a.page} {
-		view := edge.NewChromium()
-		view.DataPath = filepath.Join(base, "WebView2")
-		view.SetErrorCallback(func(err error) {
-			alert(fmt.Errorf("WebView2 错误，请确认已安装 Microsoft Edge WebView2 运行时：%w", err))
-		})
-		view.Embed(hwnd)
-		settings, err := view.GetSettings()
-		if err != nil {
-			return err
-		}
-		settings.PutIsStatusBarEnabled(false)
-		settings.PutAreDevToolsEnabled(false)
-		settings.PutAreDefaultContextMenusEnabled(false)
-		settings.PutIsZoomControlEnabled(false)
-		if err := settings.PutIsWebMessageEnabled(target == &a.console); err != nil {
-			return err
-		}
-		view.AllowExternalDrag(false)
-		view.Resize()
-		*target = view
+	view := edge.NewChromium()
+	view.DataPath = filepath.Join(base, "WebView2")
+	view.SetErrorCallback(func(err error) {
+		alert(fmt.Errorf("WebView2 错误，请确认已安装 Microsoft Edge WebView2 运行时：%w", err))
+	})
+	view.Embed(hwnd)
+	settings, err := view.GetSettings()
+	if err != nil {
+		return err
 	}
-	a.page.Hide()
+	settings.PutIsStatusBarEnabled(false)
+	settings.PutAreDevToolsEnabled(false)
+	settings.PutAreDefaultContextMenusEnabled(false)
+	settings.PutIsZoomControlEnabled(false)
+	// Only the bundled console document receives the native message bridge; the
+	// management UI now opens in the system browser.
+	if err := settings.PutIsWebMessageEnabled(true); err != nil {
+		return err
+	}
+	view.AllowExternalDrag(false)
+	view.Resize()
+	a.console = view
 	a.console.MessageCallback = a.command
 	a.console.NavigateToString(shells.Console)
 	if a.AutoStart {
@@ -178,14 +175,12 @@ func run() error {
 func (a *application) dispatch(hwnd, id, w, l uintptr) uintptr {
 	switch id {
 	case 5: // WM_SIZE
-		if a.page != nil && w != 1 {
+		if a.console != nil && w != 1 {
 			a.console.Resize()
-			a.page.Resize()
 		}
 	case 3: // WM_MOVE
-		if a.page != nil {
+		if a.console != nil {
 			a.console.NotifyParentWindowPositionChanged()
-			a.page.NotifyParentWindowPositionChanged()
 		}
 	case 0x113: // WM_TIMER
 		if w == 1 {
@@ -207,8 +202,7 @@ func (a *application) dispatch(hwnd, id, w, l uintptr) uintptr {
 		}
 		return 0
 	case 2: // WM_DESTROY
-		if a.page != nil {
-			a.page.ShuttingDown()
+		if a.console != nil {
 			a.console.ShuttingDown()
 		}
 		postQuit.Call(0)
@@ -219,11 +213,6 @@ func (a *application) dispatch(hwnd, id, w, l uintptr) uintptr {
 }
 
 func (a *application) update() {
-	if a.URL == "" && a.loaded != "" {
-		a.page.Hide()
-		a.page.Navigate("about:blank")
-		a.loaded = ""
-	}
 	a.console.Eval(a.snapshot())
 }
 
@@ -246,7 +235,7 @@ func (a *application) command(text string, _ *edge.ICoreWebView2, args *edge.ICo
 	}
 	switch c.Type {
 	case "ready":
-		a.page.Hide()
+		// No embedded management page to hide.
 	case "start":
 		a.start(c.Port, c.Bind)
 	case "restart":
@@ -275,18 +264,6 @@ func (a *application) command(text string, _ *edge.ICoreWebView2, args *edge.ICo
 				a.log("打开浏览器失败：" + err.Error())
 			}
 		}
-	case "page":
-		if !c.Visible || a.URL == "" {
-			a.page.Hide()
-			return
-		}
-		a.page.SetPadding(edge.Rect{Top: int32(math.Ceil(c.Y * c.Scale))})
-		if c.Reload || a.loaded != a.URL {
-			a.loaded = a.URL
-			a.page.Navigate(a.URL)
-		}
-		a.page.Show()
-		return
 	default:
 		return
 	}
