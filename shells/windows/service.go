@@ -45,6 +45,12 @@ func newService(dir, executable string) *service {
 	if data, err := os.ReadFile(filepath.Join(dir, "autostart")); err == nil {
 		s.AutoStart = strings.TrimSpace(string(data)) == "1"
 	}
+	if data, err := os.ReadFile(filepath.Join(dir, "bind")); err == nil {
+		value := strings.TrimSpace(string(data))
+		if value == "127.0.0.1" || value == "0.0.0.0" {
+			s.Bind = value
+		}
+	}
 	return s
 }
 
@@ -72,6 +78,12 @@ func (s *service) start(port int, bind ...string) {
 	s.State, s.Error, s.Port = "starting", "", port
 	if len(bind) > 0 && (bind[0] == "127.0.0.1" || bind[0] == "0.0.0.0") {
 		s.Bind = bind[0]
+	}
+	if err := os.WriteFile(filepath.Join(s.dir, "port"), []byte(strconv.Itoa(s.Port)), 0600); err != nil {
+		s.log("保存端口失败：" + err.Error())
+	}
+	if err := os.WriteFile(filepath.Join(s.dir, "bind"), []byte(s.Bind), 0600); err != nil {
+		s.log("保存监听范围失败：" + err.Error())
 	}
 	s.log(fmt.Sprintf("正在启动本地服务，端口 %d", port))
 	cmd := exec.Command(s.executable, "--data-dir", s.dir, "shell", strconv.Itoa(port), s.Bind)
@@ -156,13 +168,14 @@ func (s *service) tick() bool {
 			s.finish(e.err)
 			continue
 		}
-		url := fmt.Sprintf("http://127.0.0.1:%d/", s.Port)
+		host := s.Bind
+		if host == "0.0.0.0" || host == "::" || host == "" {
+			host = "127.0.0.1"
+		}
+		url := fmt.Sprintf("http://%s:%d/", host, s.Port)
 		if s.State == "starting" && e.line == "READY "+url {
 			s.State, s.URL = "running", url
 			s.log("本地服务已启动：" + url)
-			if err := os.WriteFile(filepath.Join(s.dir, "port"), []byte(strconv.Itoa(s.Port)), 0600); err != nil {
-				s.log("保存端口失败：" + err.Error())
-			}
 		} else {
 			s.log(e.line)
 		}

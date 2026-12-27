@@ -146,7 +146,7 @@ public final class MainActivity extends Activity {
                 rect.leftMargin = Math.round((float) msg.getDouble("x") * scale);
                 rect.topMargin = Math.round((float) msg.getDouble("y") * scale);
                 page.setLayoutParams(rect);
-                if (!local(page.getUrl())) page.loadUrl(endpoint);
+                if (msg.optBoolean("reload") || !local(page.getUrl())) page.loadUrl(endpoint);
                 page.setVisibility(View.VISIBLE);
                 break;
         }

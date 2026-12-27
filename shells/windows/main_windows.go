@@ -238,6 +238,7 @@ func (a *application) command(text string, _ *edge.ICoreWebView2, args *edge.ICo
 		Bind     string
 		Enabled  bool
 		Visible  bool
+		Reload   bool
 		Y, Scale float64
 	}
 	if json.Unmarshal([]byte(text), &c) != nil {
@@ -250,6 +251,9 @@ func (a *application) command(text string, _ *edge.ICoreWebView2, args *edge.ICo
 		a.start(c.Port, c.Bind)
 	case "restart":
 		if a.State == "running" && validPort(c.Port) {
+			if c.Bind == "127.0.0.1" || c.Bind == "0.0.0.0" {
+				a.Bind = c.Bind
+			}
 			a.stop(c.Port)
 		}
 	case "stop":
@@ -277,7 +281,7 @@ func (a *application) command(text string, _ *edge.ICoreWebView2, args *edge.ICo
 			return
 		}
 		a.page.SetPadding(edge.Rect{Top: int32(math.Ceil(c.Y * c.Scale))})
-		if a.loaded != a.URL {
+		if c.Reload || a.loaded != a.URL {
 			a.loaded = a.URL
 			a.page.Navigate(a.URL)
 		}

@@ -5,5 +5,9 @@
         <item name="android:navigationBarColor">#e0e5ec</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:colorAccent">@color/control_accent</item>
+        <item name="android:colorControlActivated">@color/control_accent</item>
+        <item name="android:colorControlNormal">@color/control_normal</item>
+        <item name="android:colorControlHighlight">@color/control_highlight</item>
     </style>
 </resources>

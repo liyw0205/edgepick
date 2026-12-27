@@ -48,6 +48,36 @@ func TestManagementPageRoutes(t *testing.T) {
 	}
 }
 
+func TestShellModeKeepsReadOnlyUpdateAndRestartState(t *testing.T) {
+	a, err := app.Open(t.TempDir(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	a.ShellMode = true
+	s := New(a, fstest.MapFS{"index.html": {Data: []byte("EdgePick")}})
+	for _, path := range []string{"/api/update/history", "/api/update/state", "/api/update/sources", "/api/service/restart"} {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		w := httptest.NewRecorder()
+		s.api(w, r)
+		if w.Code != http.StatusOK {
+			t.Errorf("shell read %s: status=%d body=%s", path, w.Code, w.Body)
+		}
+	}
+	for _, request := range []struct{ method, path string }{
+		{http.MethodPost, "/api/service/restart"},
+		{http.MethodPut, "/api/service/autostart"},
+		{http.MethodPost, "/api/update/install"},
+		{http.MethodPost, "/api/control/shutdown"},
+	} {
+		w := httptest.NewRecorder()
+		s.api(w, httptest.NewRequest(request.method, request.path, nil))
+		if w.Code != http.StatusForbidden {
+			t.Errorf("shell write %s %s: status=%d", request.method, request.path, w.Code)
+		}
+	}
+}
+
 func TestAuthenticationAndConfigurationFlow(t *testing.T) {
 	a, err := app.Open(t.TempDir(), "test")
 	if err != nil {

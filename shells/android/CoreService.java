@@ -78,6 +78,7 @@ public final class CoreService extends Service {
     private void launch(int requested, String requestedBind) {
         port = requested;
         bind = requestedBind;
+        getSharedPreferences("core", MODE_PRIVATE).edit().putInt("port", port).putString("bind", bind).apply();
         error = "";
         state = "starting";
         log("正在启动本地服务，端口 " + port);
@@ -163,7 +164,12 @@ public final class CoreService extends Service {
         super.onDestroy();
     }
 
-    private String endpoint() { return "http://127.0.0.1:" + port + "/"; }
+    private String endpoint() {
+        // The embedded WebView must use a routable local destination even when
+        // the socket listens on every interface.
+        String host = "0.0.0.0".equals(bind) ? "127.0.0.1" : bind;
+        return "http://" + host + ":" + port + "/";
+    }
     String url() { return state.equals("running") ? endpoint() : ""; }
     boolean shouldAutoStart() { return autoStart; }
     int savedPort() { return port; }

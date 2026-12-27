@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -97,6 +98,9 @@ func TestSourceFailuresPreserveSnapshotAndDiagnostics(t *testing.T) {
 	failed = run()
 	if failed.State != "failed" || failed.SourceReports[0].Status != "invalid_response" || failed.SourceReports[0].InvalidEntryCount != 1 {
 		t.Fatalf("zoned input did not fail cleanly: %+v", failed)
+	}
+	if strings.Join(failed.Warnings, " ") == "" || !strings.Contains(failed.Error, "source content could not be parsed") {
+		t.Fatalf("source failure detail was not retained: %+v", failed)
 	}
 	current, err := m.Results("relay", "")
 	if err != nil || current.RunID != first.ID {

@@ -53,6 +53,20 @@ with zipfile.ZipFile(out/'base.apk', 'a', compression=zipfile.ZIP_DEFLATED) as a
     # nativeLibraryDir, unlike filesDir where Android 10+ disallows execution.
     apk.write(out/'libedgepick.so', 'lib/arm64-v8a/libedgepick.so')
 PY
+# Reuse the release package's license collector so the standalone APK contains
+# the same project and dependency license texts as the desktop archives.
+go run ./scripts/package -target android-arm64-termux -output "$out/license-package"
+python3 - "$out" <<'PY'
+import sys, zipfile
+from pathlib import Path
+out = Path(sys.argv[1])
+with zipfile.ZipFile(out/'base.apk', 'a', compression=zipfile.ZIP_DEFLATED) as apk, \
+     zipfile.ZipFile(out/'license-package/edgepick-android-arm64-termux.zip') as package:
+    for item in package.namelist():
+        if item == 'LICENSE' or item == 'THIRD_PARTY_NOTICES.md' or item.startswith('licenses/'):
+            target = item if item.startswith('licenses/') else 'licenses/' + item
+            apk.writestr('assets/' + target, package.read(item))
+PY
 align() {
     if [[ -n ${AAPT2_QEMU:-} ]]; then
         AAPT2_REAL="$tools/zipalign" "$AAPT2_QEMU" "$@"

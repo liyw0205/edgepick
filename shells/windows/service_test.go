@@ -15,7 +15,14 @@ import (
 func TestMain(m *testing.M) {
 	if len(os.Args) == 6 && os.Args[1] == "--data-dir" && os.Args[3] == "shell" {
 		fmt.Fprintln(os.Stderr, "core diagnostic")
-		fmt.Printf("READY http://127.0.0.1:%s/\n", os.Args[4])
+		fmt.Fprintln(os.Stdout, "BIND "+os.Args[5])
+		host := "127.0.0.1"
+		if os.Args[5] == "0.0.0.0" {
+			// The shell advertises loopback as the embedded management endpoint
+			// even though the listener is global.
+			host = "127.0.0.1"
+		}
+		fmt.Printf("READY http://%s:%s/\n", host, os.Args[4])
 		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 		if line != "stop\n" {
 			os.Exit(2)
@@ -86,6 +93,85 @@ func TestInvalidPortAndFailedLaunch(t *testing.T) {
 	s.start(65535)
 	if s.State != "error" || s.Error == "" || s.child != nil || s.URL != "" {
 		t.Fatal(s.snapshot())
+	}
+}
+
+func TestRestoresPersistedBind(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "bind"), []byte("0.0.0.0"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := newService(dir, "unused")
+	if s.Bind != "0.0.0.0" {
+		t.Fatalf("bind = %q, want persisted global bind", s.Bind)
+	}
+}
+
+func TestPersistsRequestedBind(t *testing.T) {
+	dir := t.TempDir()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newService(dir, exe)
+	s.start(19303, "0.0.0.0")
+	t.Cleanup(func() {
+		if s.child != nil {
+			s.child.Process.Kill()
+		}
+	})
+	await(t, s, "running")
+	data, err := os.ReadFile(filepath.Join(dir, "bind"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(data)) != "0.0.0.0" {
+		t.Fatalf("persisted bind = %q, want 0.0.0.0", data)
+	}
+}
+
+func TestGlobalBindUsesLoopbackManagementURL(t *testing.T) {
+	dir := t.TempDir()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newService(dir, exe)
+	s.start(19304, "0.0.0.0")
+	t.Cleanup(func() {
+		if s.child != nil {
+			s.child.Process.Kill()
+		}
+	})
+	await(t, s, "running")
+	if s.Bind != "0.0.0.0" || s.URL != "http://127.0.0.1:19304/" || !strings.Contains(s.snapshot(), "BIND 0.0.0.0") {
+		t.Fatalf("bind=%q url=%q", s.Bind, s.URL)
+	}
+}
+
+func TestRestartPersistsAndPassesNewBind(t *testing.T) {
+	dir := t.TempDir()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newService(dir, exe)
+	s.start(19305, "127.0.0.1")
+	t.Cleanup(func() {
+		if s.child != nil {
+			s.child.Process.Kill()
+		}
+	})
+	await(t, s, "running")
+	s.Bind = "0.0.0.0"
+	s.stop(19306)
+	await(t, s, "running")
+	data, err := os.ReadFile(filepath.Join(dir, "bind"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.URL != "http://127.0.0.1:19306/" || strings.TrimSpace(string(data)) != "0.0.0.0" || !strings.Contains(s.snapshot(), "BIND 0.0.0.0") {
+		t.Fatalf("bind=%q url=%q snapshot=%s", s.Bind, s.URL, s.snapshot())
 	}
 }
 

@@ -163,8 +163,8 @@ onMounted(()=>{restorePage();window.addEventListener('popstate',restorePage);ini
           <section v-if="status.shellMode" class="section"><h2>服务监听</h2><p>仅本机可访问。请在应用控制台修改端口并重启服务。</p></section>
           <template v-else>
             <section class="section"><h2>服务监听</h2><p class="muted">默认只允许本机访问。需要局域网或全局访问时再切换为 0.0.0.0。</p><div class="form-grid"><label>监听范围<select v-model="config.server.bind"><option value="127.0.0.1">仅本机（127.0.0.1）</option><option value="0.0.0.0">局域网 / 全局（0.0.0.0）</option></select></label><label>端口<input v-model.number="config.server.port" type="number" min="1" max="65535" required/></label></div></section>
-            <ServiceSettings :data-dir="status.dataDir"/>
-            <ListenerRestart :revision="config.revision" @reconnected="refresh"/>
+            <ServiceSettings v-if="!status.shellMode" :data-dir="status.dataDir"/>
+            <ListenerRestart v-if="!status.shellMode" :revision="config.revision" @reconnected="refresh"/>
           </template>
           <HealthChecks :config="config"/>
           <div class="form-actions"><button class="primary" type="submit" :disabled="busy"><Save :size="18"/>{{busy?'保存中':'保存配置'}}</button></div>

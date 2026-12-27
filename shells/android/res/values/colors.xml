@@ -1,3 +1,6 @@
 <resources>
     <color name="icon_background">#0B6F68</color>
+    <color name="control_accent">#087168</color>
+    <color name="control_normal">#7A98AD</color>
+    <color name="control_highlight">#26087168</color>
 </resources>

@@ -464,7 +464,17 @@ func (m *Manager) run(ctx context.Context, c config.Config, j Job, candidates []
 	m.edit(j.ID, func(job *Job) { job.Counts.Candidates = len(candidates) })
 	if len(candidates) == 0 {
 		m.edit(j.ID, func(job *Job) { job.Warnings = warnings })
-		m.finish(j.ID, errors.New("no candidates; previous results preserved"), 0)
+		message := "no candidates; previous results preserved"
+		var details []string
+		for _, warning := range warnings {
+			if warning = strings.TrimSpace(warning); warning != "" {
+				details = append(details, warning)
+			}
+		}
+		if len(details) > 0 {
+			message += ": " + strings.Join(details, "; ")
+		}
+		m.finish(j.ID, errors.New(message), 0)
 		return
 	}
 	m.edit(j.ID, func(job *Job) { job.Stage = "probe"; job.Warnings = warnings; job.Progress.Total = len(candidates) })

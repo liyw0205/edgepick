@@ -210,7 +210,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	s.authResponse(w, r, key, session, err)
 }
 func (s *Server) api(w http.ResponseWriter, r *http.Request) {
-	if s.App.ShellMode && (strings.HasPrefix(r.URL.Path, "/api/service/") || strings.HasPrefix(r.URL.Path, "/api/update") || r.URL.Path == "/api/control/shutdown") {
+	// A shell owns process lifecycle and OS service management. Keep the
+	// management API's read-only update endpoints available to its console.
+	if s.App.ShellMode && (r.URL.Path == "/api/service/autostart" ||
+		r.URL.Path == "/api/service/restart" && r.Method != http.MethodGet ||
+		r.URL.Path == "/api/update/install" || r.URL.Path == "/api/control/shutdown") {
 		fail(w, http.StatusForbidden, "shell", "请通过应用管理服务和更新")
 		return
 	}

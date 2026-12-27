@@ -268,7 +268,10 @@ func serve(dir string, shellPort int, shellBind string) error {
 	done := make(chan error, 1)
 	go func() { done <- httpServer.Serve(listener) }()
 	if a.ShellMode {
-		fmt.Printf("READY http://127.0.0.1:%d/\n", cfg.Server.Port)
+		// 0.0.0.0 is the listener address, not a useful browser destination.
+		// Report loopback for the embedded management page while retaining the
+		// bind address in the shell status snapshot.
+		fmt.Printf("READY http://%s:%d/\n", shellEndpointHost(cfg.Server.Bind), cfg.Server.Port)
 		go func() {
 			// Closing the parent's pipe also ends the child after a GUI crash.
 			input := bufio.NewScanner(os.Stdin)
@@ -291,6 +294,13 @@ func serve(dir string, shellPort int, shellBind string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return httpServer.Shutdown(ctx)
+}
+
+func shellEndpointHost(bind string) string {
+	if bind == "0.0.0.0" || bind == "::" || bind == "" {
+		return "127.0.0.1"
+	}
+	return bind
 }
 func menu(dir string, noColor bool) error {
 	reader := bufio.NewReader(os.Stdin)

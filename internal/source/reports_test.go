@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -148,5 +151,24 @@ func TestSourceCancellationAndTransportErrorsAreSafe(t *testing.T) {
 	src.URL += "&changed=true"
 	if _, err = f.Report(src); err == nil {
 		t.Fatal("changed source inherited old report")
+	}
+}
+
+func TestSourceFailureExplainsSafeNetworkCauses(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"dns", &net.DNSError{Err: "no such host", Name: "private.example"}, "source DNS lookup failed"},
+		{"timeout", &url.Error{Op: "Get", URL: "https://user:secret@private.example", Err: context.DeadlineExceeded}, "source request timed out"},
+		{"refused", errors.Join(errors.New("wrapped"), syscall.ECONNREFUSED), "source connection was refused"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, message := sourceFailure(test.err)
+			if message != test.want || strings.Contains(message, "private") || strings.Contains(message, "secret") {
+				t.Fatalf("message=%q, want %q", message, test.want)
+			}
+		})
 	}
 }

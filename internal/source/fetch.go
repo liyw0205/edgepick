@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/liyw0205/edgepick/internal/config"
@@ -257,6 +259,20 @@ func sourceFailure(err error) (string, string) {
 	var response *sourceResponseError
 	if errors.As(err, &response) {
 		return "source_response", response.message
+	}
+	var dns *net.DNSError
+	if errors.As(err, &dns) {
+		return "network", "source DNS lookup failed"
+	}
+	var network net.Error
+	if errors.As(err, &network) && network.Timeout() {
+		return "network", "source request timed out"
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		return "network", "source connection was refused"
+	}
+	if errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EHOSTUNREACH) {
+		return "network", "source network is unreachable"
 	}
 	return "network", "source request failed"
 }
