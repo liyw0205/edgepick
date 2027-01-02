@@ -101,7 +101,10 @@ func Encode(d Document) ([]byte, error) {
 }
 
 func Decode(data []byte) (Document, error) {
-	var d Document
+	// Backups from older releases may omit fields that now have stable defaults.
+	// Decode over Default so an omitted field keeps its current default instead
+	// of being treated as an explicitly invalid zero value.
+	d := Document{Config: config.Default()}
 	if len(data) == 0 || len(data) > MaxArchiveBytes {
 		return d, ErrInvalid
 	}

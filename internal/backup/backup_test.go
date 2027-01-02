@@ -95,6 +95,23 @@ func TestArchiveRoundTripAndValidation(t *testing.T) {
 	}
 }
 
+func TestDecodeLegacyBackupFillsCurrentDefaults(t *testing.T) {
+	d := fixture()
+	d.Version = "v0.1.0-rc.13"
+	data, _ := json.Marshal(d)
+	legacy := bytes.Replace(data, []byte(`,"sourceCandidateLimit":5000`), nil, 1)
+	if bytes.Equal(legacy, data) {
+		t.Fatal("fixture no longer contains sourceCandidateLimit")
+	}
+	next, err := Decode(zipBytes(t, []string{"settings.json"}, legacy, 0600))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.Config.Optimization.SourceCandidateLimit != config.Default().Optimization.SourceCandidateLimit {
+		t.Fatalf("legacy source limit not migrated: %d", next.Config.Optimization.SourceCandidateLimit)
+	}
+}
+
 func TestManagerCapacityDownloadDeleteAndPermissions(t *testing.T) {
 	s, err := store.Open(t.TempDir())
 	if err != nil {
