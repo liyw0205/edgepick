@@ -96,9 +96,8 @@ async function prepareAndGenerate(forceVerify=false){
   const preview=await api(`subscriptions/${selected.value}/preview`,'POST',{})
   let confirmed=false
   if(preview.confirmationRequired){
-    const pending=preview.wsVerificationPending?`；另有 ${preview.wsVerificationPending} 个节点还需实时 WS 校验`:''
     const previousCount=preview.nodes.length+preview.removals.length-preview.additions.length
-    if(!confirm(`预计节点由 ${previousCount} 降至 ${preview.nodes.length}（下降 ${preview.dropPercent.toFixed(1)}%），新增 ${preview.additions.length}、移除 ${preview.removals.length}${pending}。确认继续？`))return null
+    if(!confirm(`预计节点由 ${previousCount} 降至 ${preview.nodes.length}（下降 ${preview.dropPercent.toFixed(1)}%），新增 ${preview.additions.length}、移除 ${preview.removals.length}。确认继续？`))return null
     confirmed=true
   }
   return generateCurrent(forceVerify,confirmed,preview)

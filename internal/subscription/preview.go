@@ -1,9 +1,11 @@
 package subscription
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/liyw0205/edgepick/internal/config"
@@ -38,6 +40,10 @@ type Preview struct {
 // BuildPreview computes the candidate set with the same filter/rank/retention rules
 // used by publication. Snapshot order follows sub.ProfileIDs, as in Generate.
 func BuildPreview(sub Subscription, cfg config.Config, snapshots []model.Snapshot, current Publication, confirmed bool) (Preview, error) {
+	return buildPreview(sub, cfg, snapshots, current, confirmed, nil)
+}
+
+func buildPreview(sub Subscription, cfg config.Config, snapshots []model.Snapshot, current Publication, confirmed bool, verify func(context.Context, model.Candidate, config.Optimization, config.Edgetunnel) error) (Preview, error) {
 	if err := validateQualityPolicy(sub); err != nil {
 		return Preview{}, err
 	}
@@ -93,8 +99,83 @@ func BuildPreview(sub Subscription, cfg config.Config, snapshots []model.Snapsho
 		p.Diagnostics.CoveragePercent = float64(p.Diagnostics.DownloadMeasured) * 100 / float64(p.Diagnostics.Candidates)
 	}
 	sort.SliceStable(all, func(i, j int) bool { return subscriptionLess(all[i], all[j], metric, inherit, sub.QualityPolicy) })
+	var verifiedFlags []bool
+	verifiedThrough := 0
+	if p.WSVerificationRequired && verify != nil {
+		// Preview performs bounded live WS handshakes on the top-ranked candidates
+		// so its expected node set matches publication. Verdicts are never cached
+		// for later publication.
+		previewTimeout := cfg.Optimization.ProbeTimeoutMs
+		if previewTimeout < 500 {
+			previewTimeout = 500
+		}
+		if previewTimeout > 3000 {
+			previewTimeout = 3000
+		}
+		verifyOptions := cfg.Optimization
+		verifyOptions.ProbeTimeoutMs = previewTimeout
+		verifyOptions.ConnectTimeoutMs = min(verifyOptions.ConnectTimeoutMs, 1500)
+		if verifyOptions.ConnectTimeoutMs < 1 {
+			verifyOptions.ConnectTimeoutMs = 1500
+		}
+		limit := min(max(sub.NodeLimit*4, 32), 128, len(all))
+		attempted, passed := 0, 0
+		workers := min(max(verifyOptions.Workers, 1), 8)
+		verifiedFlags = make([]bool, len(all))
+		budget, cancelBudget := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancelBudget()
+		for start := 0; start < limit && passCount(verifiedFlags) < sub.NodeLimit; start += workers {
+			end := min(start+workers, limit)
+			jobs := make(chan int)
+			var wg sync.WaitGroup
+			for w := 0; w < workers; w++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					for index := range jobs {
+						if budget.Err() != nil {
+							continue
+						}
+						ctx, cancel := context.WithTimeout(budget, time.Duration(previewTimeout)*time.Millisecond)
+						err := verify(ctx, all[index].Candidate, verifyOptions, cfg.Edgetunnel)
+						cancel()
+						verifiedFlags[index] = err == nil
+					}
+				}()
+			}
+			for index := start; index < end; index++ {
+				jobs <- index
+			}
+			close(jobs)
+			wg.Wait()
+			verifiedThrough = end
+			attempted += end - start
+			if budget.Err() != nil {
+				break
+			}
+		}
+		passed = 0
+		for index := 0; index < attempted; index++ {
+			if verifiedFlags[index] {
+				passed++
+			}
+		}
+		p.Diagnostics.WSAttempted = attempted
+		p.Diagnostics.WSPassed = passed
+		p.Diagnostics.WSHandshakes = attempted
+	}
 	seen, pc, rc, names := map[string]bool{}, map[string]int{}, map[string]map[string]int{}, map[string]bool{"EdgePick": true, "Auto": true, "direct": true}
-	for _, r := range all {
+	for index, r := range all {
+		if verifiedFlags != nil {
+			if index < verifiedThrough && !verifiedFlags[index] {
+				continue
+			}
+			if index >= verifiedThrough {
+				// Candidates beyond the bounded preview verification window are
+				// excluded so preview never promises an unverified node.
+				continue
+			}
+		}
 		key := r.IP.Unmap().String() + "/" + r.Scheme
 		if seen[key] {
 			continue
@@ -135,8 +216,10 @@ func BuildPreview(sub Subscription, cfg config.Config, snapshots []model.Snapsho
 		p.DownloadCoverage = p.Diagnostics.CoveragePercent
 	}
 	p.Diagnostics.Nodes = len(p.Nodes)
-	if p.WSVerificationRequired {
+	if p.WSVerificationRequired && verifiedFlags == nil {
 		p.WSVerificationPending = len(p.Nodes)
+	} else if verifiedFlags != nil {
+		p.WSVerificationPending = 0
 	}
 	p.PreviousCoverage = coverage(current)
 	p.PreviousMeanLatencyMs, p.PreviousRegions = measureNodes(current.Nodes)
@@ -168,6 +251,16 @@ func BuildPreview(sub Subscription, cfg config.Config, snapshots []model.Snapsho
 	return p, nil
 }
 
+func passCount(flags []bool) int {
+	count := 0
+	for _, ok := range flags {
+		if ok {
+			count++
+		}
+	}
+	return count
+}
+
 // PreviewPublication loads current saved inputs and compares them without
 // writing a publication or changing the subscription's current revision.
 func (m *Manager) PreviewPublication(c config.Config, id string) (Preview, error) {
@@ -195,7 +288,7 @@ func (m *Manager) PreviewPublication(c config.Config, id string) (Preview, error
 			return Preview{}, errors.New("current publication is unavailable; previous revision remains unchanged")
 		}
 	}
-	return BuildPreview(item, c, snapshots, current, true)
+	return buildPreview(item, c, snapshots, current, true, m.Verify)
 }
 
 // PreviewCurrent confirms that a previously acknowledged preview still refers

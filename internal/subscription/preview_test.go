@@ -1,6 +1,7 @@
 package subscription
 
 import (
+	"context"
 	"net/netip"
 	"testing"
 	"time"
@@ -8,6 +9,31 @@ import (
 	"github.com/liyw0205/edgepick/internal/config"
 	"github.com/liyw0205/edgepick/internal/model"
 )
+
+func TestPreviewWithWSVerificationExcludesFailedHandshakes(t *testing.T) {
+	cfg := config.Default()
+	cfg.Revision = 5
+	cfg.Optimization.VerifyWSBeforePublish = true
+	cfg.Edgetunnel = config.Edgetunnel{Host: "edge.example.com", UUID: "00000000-0000-4000-8000-000000000001", WSPath: "/ws"}
+	sub := Subscription{ID: "test", Revision: 2, ProfileIDs: []string{"official"}, Family: "dual", Scheme: "all", NodeLimit: 2, SortMetric: "tcpMeanMs"}
+	snap := model.Snapshot{RunID: "run-ws", ProfileID: "official", ConfigRevision: 5, FinishedAt: time.Now(), SortMetric: "tcpMeanMs", Results: []model.Result{
+		previewResult("192.0.2.1", "HKG", 10, nil),
+		previewResult("192.0.2.2", "HKG", 20, nil),
+		previewResult("192.0.2.3", "HKG", 30, nil),
+	}}
+	p, err := buildPreview(sub, cfg, []model.Snapshot{snap}, Publication{}, false, func(_ context.Context, candidate model.Candidate, _ config.Optimization, _ config.Edgetunnel) error {
+		if candidate.IP.String() == "192.0.2.1" {
+			return context.DeadlineExceeded
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Nodes) != 2 || p.WSVerificationPending != 0 || p.Nodes[0].Address != "192.0.2.2" || p.Nodes[1].Address != "192.0.2.3" {
+		t.Fatalf("preview did not apply live WS filtering: %+v", p)
+	}
+}
 
 func previewResult(ip, colo string, latency float64, download *model.DownloadMeasurement) model.Result {
 	return model.Result{Candidate: model.Candidate{IP: netip.MustParseAddr(ip), Port: 443, Scheme: "https"}, TraceVerified: true, Colo: colo, TCPMeanMs: latency, Download: download}
