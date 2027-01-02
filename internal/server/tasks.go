@@ -95,6 +95,7 @@ func (s *Server) taskAPI(w http.ResponseWriter, r *http.Request) bool {
 			Retest               *struct {
 				RunID     string   `json:"runId"`
 				Endpoints []string `json:"endpoints"`
+				Mode      string   `json:"retestMode,omitempty"`
 			} `json:"retest,omitempty"`
 		}
 		if !decodeLimit(w, r, &body, 16<<20+1) {
@@ -114,7 +115,11 @@ func (s *Server) taskAPI(w http.ResponseWriter, r *http.Request) bool {
 		if body.ResumeDownloadJobID != "" {
 			j, err = s.App.Jobs.StartDownloadResume(c, body.ProfileID, body.ResumeDownloadJobID, body.PublishSubscriptions)
 		} else if body.Retest != nil {
-			j, err = s.App.Jobs.StartRetest(c, body.ProfileID, body.Retest.RunID, body.Retest.Endpoints, body.PublishSubscriptions)
+			mode := body.Retest.Mode
+			if mode == "" {
+				mode = "replace"
+			}
+			j, err = s.App.Jobs.StartRetestMode(c, body.ProfileID, body.Retest.RunID, body.Retest.Endpoints, body.PublishSubscriptions, mode)
 		} else {
 			j, err = s.App.Jobs.Start(c, body.ProfileID, body.PublishSubscriptions)
 		}

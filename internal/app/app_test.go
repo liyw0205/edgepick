@@ -103,3 +103,48 @@ func TestPublicConfigRedactsSourcesAndPatchPreservesContent(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicConfigRedactsTargetUUIDAndPatchPreservesIt(t *testing.T) {
+	a, err := OpenIdle(t.TempDir(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	c := a.Config()
+	const secretUUID = "00000000-0000-4000-8000-000000000001"
+	c.Targets = []config.ConnectionTarget{{ID: "secondary", Name: "Secondary", Edgetunnel: config.Edgetunnel{Host: "secondary.example.com", UUID: secretUUID, WSPath: "/ws"}}}
+	b, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var patch map[string]any
+	if err = json.Unmarshal(b, &patch); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = a.PatchConfig(patch); err != nil {
+		t.Fatal(err)
+	}
+	public := a.PublicConfig()
+	data, _ := json.Marshal(public)
+	if strings.Contains(string(data), secretUUID) {
+		t.Fatal("target UUID leaked through public config")
+	}
+	targets, ok := public["targets"].([]any)
+	if !ok || len(targets) != 1 || targets[0].(map[string]any)["uuidConfigured"] != true {
+		t.Fatalf("target configured flag missing: %#v", public["targets"])
+	}
+	if _, _, err = a.PatchConfig(public); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.Config().Targets[0].UUID; got != secretUUID {
+		t.Fatal("round-trip patch erased the configured target UUID")
+	}
+	item := a.Subscriptions.List()[0]
+	item.TargetID = "secondary"
+	if _, err = a.Subscriptions.Save(item, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = a.PatchConfig(map[string]any{"revision": float64(a.Config().Revision), "targets": []any{}}); err == nil {
+		t.Fatal("removed a connection target still used by a subscription")
+	}
+}

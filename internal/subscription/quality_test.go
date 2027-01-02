@@ -121,3 +121,58 @@ func TestPublicationGatesAfterFilteringAndDuringVerification(t *testing.T) {
 		})
 	}
 }
+
+func TestSubscriptionQualityControlsFilterCandidates(t *testing.T) {
+	speed := 12.5
+	maxLoss := 5.0
+	s := Subscription{QualityPolicy: "quality", IncludeRegions: []string{"North America"}, Ports: []int{443}, MinDownloadMiBps: 10, MaxLatencyMs: 80, MaxLossPercent: &maxLoss, MinCoveragePercent: 75, MaxDropPercent: 5}
+	r := model.Result{Candidate: model.Candidate{Port: 443}, Region: "North America", TCPMeanMs: 40, SuccessCount: 3, Samples: []model.Sample{{}, {}, {}, {}}, LossPercent: 5, Download: &model.DownloadMeasurement{State: "passed", MiBps: speed}}
+	if !qualityPasses(s, r) {
+		t.Fatal("candidate meeting all quality controls was rejected")
+	}
+	r.Port = 8443
+	if qualityPasses(s, r) {
+		t.Fatal("candidate outside selected ports was retained")
+	}
+	r.Port, r.SuccessCount = 443, 2
+	if qualityPasses(s, r) {
+		t.Fatal("candidate below minimum coverage was retained")
+	}
+	r.SuccessCount, r.Download = 3, &model.DownloadMeasurement{State: "failed", MiBps: speed}
+	if qualityPasses(s, r) {
+		t.Fatal("candidate without a passed download was retained")
+	}
+}
+
+func TestStrictQualityRequiresPassedDownload(t *testing.T) {
+	s := Subscription{QualityPolicy: "strict"}
+	r := model.Result{}
+	if qualityPasses(s, r) {
+		t.Fatal("strict policy accepted an untested download")
+	}
+	r.Download = &model.DownloadMeasurement{State: "passed", MiBps: 1}
+	if !qualityPasses(s, r) {
+		t.Fatal("strict policy rejected a passed download")
+	}
+}
+
+func TestMinimumCoverageRejectsMissingMeasurementSamples(t *testing.T) {
+	s := Subscription{MinCoveragePercent: 1}
+	if qualityPasses(s, model.Result{SuccessCount: 0}) {
+		t.Fatal("coverage threshold accepted a result with no measurement samples")
+	}
+}
+
+func TestQualityPolicyChangesOrderingWithoutChangingQuantityDefault(t *testing.T) {
+	lowLoss := model.Result{TCPMeanMs: 30, LossPercent: 0, Download: &model.DownloadMeasurement{State: "passed", MiBps: 1}}
+	fast := model.Result{TCPMeanMs: 10, LossPercent: 5, Download: &model.DownloadMeasurement{State: "passed", MiBps: 20}}
+	if !subscriptionLess(lowLoss, fast, "tcpMeanMs", false, "quality") {
+		t.Fatal("quality policy did not prioritize success rate")
+	}
+	if !subscriptionLess(fast, lowLoss, "tcpMeanMs", false, "balanced") {
+		t.Fatal("balanced policy did not retain latency priority")
+	}
+	if !subscriptionLess(fast, lowLoss, "tcpMeanMs", false, "quantity") {
+		t.Fatal("quantity policy changed the legacy latency ordering")
+	}
+}

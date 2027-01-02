@@ -141,10 +141,10 @@ func TestIndependentSubscriptionsSortOneSnapshot(t *testing.T) {
 func TestBandwidthUsesOnlyPassedMeasurements(t *testing.T) {
 	failed := model.Result{Download: &model.DownloadMeasurement{State: "failed", MiBps: 100}, TCPMeanMs: 1}
 	passed := model.Result{Download: &model.DownloadMeasurement{State: "passed", MiBps: 1}, TCPMeanMs: 10}
-	if downloadSpeed(failed) != nil || !subscriptionLess(passed, failed, bandwidthMetric, false) {
+	if downloadSpeed(failed) != nil || !subscriptionLess(passed, failed, bandwidthMetric, false, "") {
 		t.Fatal("failed measurements must not rank as valid bandwidth")
 	}
-	if !subscriptionLess(model.Result{TCPMeanMs: 1}, model.Result{TCPMeanMs: 5}, bandwidthMetric, false) {
+	if !subscriptionLess(model.Result{TCPMeanMs: 1}, model.Result{TCPMeanMs: 5}, bandwidthMetric, false, "") {
 		t.Fatal("legacy results without downloads must fall back to TCP latency")
 	}
 }

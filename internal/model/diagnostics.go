@@ -61,8 +61,15 @@ type StageCounts struct {
 type PublicationDiagnostics struct {
 	Candidates        int               `json:"candidates"`
 	Filtered          int               `json:"filtered"`
+	QualityFiltered   int               `json:"qualityFiltered"`
+	DownloadMeasured  int               `json:"downloadMeasured"`
+	CoveragePercent   float64           `json:"coveragePercent"`
 	WSAttempted       int               `json:"wsAttempted"`
+	WSHandshakes      int               `json:"wsHandshakes"`
+	WSElapsedMs       float64           `json:"wsElapsedMs"`
 	WSPassed          int               `json:"wsPassed"`
+	WSCached          int               `json:"wsCached"`
+	WSRoundReused     int               `json:"wsRoundReused,omitempty"`
 	Nodes             int               `json:"nodes"`
 	MinimumNodes      int               `json:"minimumNodes"`
 	MaxResultAgeHours int               `json:"maxResultAgeHours"`

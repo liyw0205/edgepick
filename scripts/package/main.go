@@ -122,6 +122,17 @@ func run(target, output, check string) error {
 			return e
 		}
 	}
+	metadata, err := json.MarshalIndent(struct {
+		Version string `json:"version"`
+		Target  string `json:"target"`
+		Commit  string `json:"commit"`
+	}{Version: version, Target: target, Commit: commit}, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err = os.WriteFile(filepath.Join(stage, "BUILD-METADATA.json"), append(metadata, '\n'), 0644); err != nil {
+		return err
+	}
 	archive := filepath.Join(output, "edgepick-"+target+".zip")
 	f, err := os.Create(archive)
 	if err != nil {
@@ -260,16 +271,37 @@ func checkPackage(name, target, version string) error {
 		binary += ".exe"
 		ext = "ps1"
 	}
-	allowed := map[string]bool{binary: true, "VERSION": true, "README.md": true, "LICENSE": true, "THIRD_PARTY_NOTICES.md": true, "config.example.json": true}
+	allowed := map[string]bool{binary: true, "VERSION": true, "BUILD-METADATA.json": true, "README.md": true, "LICENSE": true, "THIRD_PARTY_NOTICES.md": true, "config.example.json": true}
 	for _, name := range []string{"start", "stop", "restart", "install", "update", "uninstall"} {
 		allowed["scripts/"+name+"."+ext] = true
 	}
 	seen := map[string]bool{}
+	var metadataFound bool
 	for _, f := range z.File {
 		if !allowed[f.Name] && !strings.HasPrefix(f.Name, "licenses/") {
 			return fmt.Errorf("unexpected package entry %s", f.Name)
 		}
 		seen[f.Name] = true
+		if f.Name == "BUILD-METADATA.json" {
+			reader, openErr := f.Open()
+			if openErr != nil {
+				return openErr
+			}
+			var metadata struct {
+				Version string `json:"version"`
+				Target  string `json:"target"`
+				Commit  string `json:"commit"`
+			}
+			decodeErr := json.NewDecoder(reader).Decode(&metadata)
+			_ = reader.Close()
+			if decodeErr != nil || metadata.Version != version || metadata.Target != target || metadata.Commit == "" {
+				return errors.New("package build metadata does not match target or version")
+			}
+			metadataFound = true
+		}
+	}
+	if !metadataFound {
+		return errors.New("package build metadata missing")
 	}
 	for name := range allowed {
 		if !seen[name] {

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -60,6 +61,21 @@ func wide(s string) *uint16 {
 
 func alert(err error) {
 	windows.MessageBox(0, wide(err.Error()), wide("EdgePick"), windows.MB_ICONERROR)
+}
+
+func windowsConsole() string {
+	page := strings.Replace(shells.Console, "</section>", `<hr><div class="row"><h2>优选任务</h2><span id="opt-state">暂无任务</span></div><p id="opt-progress">可从这里启动优选，并查看实时进度。</p><div class="row"><button id="opt-start" type="button">开始优选</button><button id="opt-cancel" type="button" disabled>取消优选</button></div><p id="opt-error" role="alert"></p></section>`, 1)
+	return strings.Replace(page, "</body>", `<script>
+'use strict';
+(()=>{const el=id=>document.getElementById(id), bridge=window.EdgePick||(window.chrome&&window.chrome.webview);let current=null;
+function send(type){if(bridge)bridge.postMessage(JSON.stringify({type}))}
+const previous=window.edgeUpdate;window.edgeUpdate=s=>{previous&&previous(s);const j=s.optimization;current=j||null;
+ el('opt-start').disabled=s.state!=='running'||!!(j&&j.state==='running');el('opt-cancel').disabled=!(j&&j.state==='running');
+ el('opt-state').textContent=j?(j.state==='running'?'进行中 · '+(j.stage||'准备中'):j.state==='succeeded'?'已完成':j.state==='cancelled'?'已取消':j.state==='error'?'出错':'已结束'):'暂无任务';
+ const p=j&&j.progress||{};el('opt-progress').textContent=j&&j.state==='running'?(j.stage||'优选')+'：'+(p.done||0)+'/'+(p.total||0)+'，成功 '+(p.passed||0)+'，失败 '+(p.failed||0):j&&j.state==='succeeded'?'优选完成，结果 '+(j.resultCount||0)+' 条':j&&j.state==='cancelled'?'任务已取消':j&&j.state==='error'?j.error||'请求失败':'可从这里启动优选，并查看实时进度。';
+ el('opt-error').textContent=j&&j.state==='error'?j.error||'优选请求失败':'';
+};el('opt-start').onclick=()=>send('optimization_start');el('opt-cancel').onclick=()=>send('optimization_cancel');})();
+</script></body>`, 1)
 }
 
 func main() {
@@ -147,7 +163,7 @@ func run() error {
 	view.Resize()
 	a.console = view
 	a.console.MessageCallback = a.command
-	a.console.NavigateToString(shells.Console)
+	a.console.NavigateToString(windowsConsole())
 	if a.AutoStart {
 		a.start(a.Port, a.Bind)
 	}
@@ -263,6 +279,20 @@ func (a *application) command(text string, _ *edge.ICoreWebView2, args *edge.ICo
 			if err := windows.ShellExecute(windows.Handle(a.hwnd), wide("open"), wide(a.URL), nil, nil, 1); err != nil {
 				a.log("打开浏览器失败：" + err.Error())
 			}
+		}
+	case "page":
+		if c.Visible && a.URL != "" {
+			if err := windows.ShellExecute(windows.Handle(a.hwnd), wide("open"), wide(a.URL), nil, nil, 1); err != nil {
+				a.log("打开管理页面失败：" + err.Error())
+			}
+		}
+	case "optimization_start":
+		if err := a.startOptimization(); err != nil {
+			a.Optimization = map[string]any{"state": "error", "error": err.Error()}
+		}
+	case "optimization_cancel":
+		if err := a.cancelOptimization(); err != nil {
+			a.Optimization = map[string]any{"state": "error", "error": err.Error()}
 		}
 	default:
 		return

@@ -71,6 +71,10 @@ test.beforeEach(async ({ page }) => {
     if (path === 'health') return json({items:{}})
     if (path.startsWith('results')) return json({ items: [{ip:'2001:db8:1234:5678:abcd:ef12:3456:789a',port:8443,scheme:'https',tcpMeanMs:20,ttfbMeanMs:32.5,totalMeanMs:40,lossPercent:0,colo:'HKG',region:'中国香港',source:'official',wsVerified:true}], history: [], total: 1 })
     if (path === 'subscriptions') return json({ items: [{ id: 'official', name: 'EdgePick official', profileIds: ['official'], family: 'dual', scheme: 'all', nodeLimit: 50, revision: 1, nodeCount: 0, currentRevision: '' }] })
+    if (path.endsWith('/publications')) return json({items:[]})
+    if (path.endsWith('/preview')) return json({nodes:[],additions:[],removals:[],dropPercent:0,confirmationRequired:false,wsVerificationRequired:false,wsVerificationPending:0})
+    if (path.endsWith('/progress')) return json({active:false})
+    if (path.endsWith('/cancel')) return json({ok:true})
     if (path.endsWith('/publication')) return json({id:'published',sortMetric:'',sources:[]})
     if (path === 'clients') return json({ items: [] })
     if (path === 'sources') return json({ items: [] })
@@ -189,6 +193,72 @@ test('same-source subscriptions can independently use bandwidth and latency', as
   await expect(page.getByText('TCP 延迟',{exact:true})).toBeVisible()
   await expect(page.getByText('original',{exact:true})).toBeVisible()
   expect(await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth)).toBe(false)
+})
+
+test('selected endpoint retest defaults to merge and sends the chosen mode', async ({page})=>{
+  let request:any
+  await page.route('**/api/results*',route=>route.fulfill({json:{
+    items:[{ip:'192.0.2.1',port:443,scheme:'https',tcpMeanMs:20,ttfbMeanMs:32.5,totalMeanMs:40,lossPercent:0,colo:'HKG',region:'中国香港',source:'official',traceVerified:true}],
+    total:1,history:['run-fixture'],snapshot:{runId:'run-fixture',sortMetric:'tcpMeanMs',finishedAt:new Date().toISOString(),warnings:[]},
+  }}))
+  await page.route('**/api/jobs',route=>route.request().method()==='POST'?(
+    request=route.request().postDataJSON(),route.fulfill({status:202,json:{id:'job-fixture',state:'running'}})
+  ):route.fulfill({json:{items:[]}}))
+  await page.goto('/results')
+  await page.getByLabel('Token',{exact:true}).fill('fixture8')
+  await page.getByLabel('确认 Token').fill('fixture8')
+  await page.getByRole('button',{name:'保存并进入'}).click()
+  await page.getByRole('checkbox',{name:'选中 https://192.0.2.1:443'}).check()
+  await page.getByRole('button',{name:'复测选中端点（1）'}).click()
+  const dialog=page.getByRole('dialog',{name:'复测选中端点'})
+  await expect(dialog.getByLabel('复测结果')).toHaveValue('merge')
+  await expect(dialog.getByText(/合并模式会更新/)).toBeVisible()
+  await dialog.getByLabel('复测结果').selectOption('only')
+  await expect(dialog.getByLabel('复测成功后发布订阅')).toBeDisabled()
+  await dialog.getByLabel('复测结果').selectOption('merge')
+  await dialog.getByRole('button',{name:'开始复测'}).click()
+  await expect.poll(()=>request?.retest?.retestMode).toBe('merge')
+})
+
+test('publication history can pin and restore an old revision without rotating its link', async ({page})=>{
+  await page.setViewportSize({width:320,height:800})
+  page.on('dialog',dialog=>dialog.accept())
+  const item:any={id:'official',name:'EdgePick official',profileIds:['official'],family:'dual',scheme:'all',nodeLimit:50,nodeCount:2,currentRevision:'rev-current',revision:4}
+  let versions:any[]=[
+    {id:'rev-current',createdAt:'2027-01-01T00:00:00Z',nodeCount:2,current:true,pinned:false},
+    {id:'rev-old',createdAt:'2026-12-31T00:00:00Z',nodeCount:3,current:false,pinned:false},
+  ]
+  await page.route('**/api/subscriptions',route=>route.fulfill({json:{items:[item]}}))
+  await page.route('**/api/subscriptions/official/publications**',route=>{
+    const request=route.request(),path=new URL(request.url()).pathname
+    const match=path.match(/\/publications\/([^/]+)\/(pin|rollback)$/)
+    if(match&&match[2]==='pin'){
+      const pinned=request.postDataJSON().pinned
+      versions=versions.map(version=>version.id===match[1]?{...version,pinned}:version)
+      return route.fulfill({json:{ok:true}})
+    }
+    if(match&&match[2]==='rollback'){
+      item.currentRevision=match[1];item.revision++
+      versions=versions.map(version=>({...version,current:version.id===match[1]}))
+      return route.fulfill({json:item})
+    }
+    if(request.method()==='DELETE')return route.fulfill({json:{ok:true}})
+    return route.fulfill({json:{items:versions}})
+  })
+  await page.route('**/api/subscriptions/official/publication',route=>route.fulfill({json:{id:item.currentRevision,sortMetric:'tcpMeanMs',sources:[]}}))
+  await page.goto('/subscriptions')
+  await page.getByLabel('Token',{exact:true}).fill('fixture8')
+  await page.getByLabel('确认 Token').fill('fixture8')
+  await page.getByRole('button',{name:'保存并进入'}).click()
+  const history=page.locator('details[aria-label="历史发布版本"]')
+  await history.locator('summary').click()
+  const old=history.locator('.publication-version').filter({hasText:'rev-old'})
+  await old.getByRole('button',{name:'锁定'}).click()
+  await expect(old).toContainText('已锁定')
+  await expect(old.getByRole('button',{name:'删除'})).toHaveCount(0)
+  await old.getByRole('button',{name:'恢复'}).click()
+  await expect(old).toContainText('当前')
+  expect(item.currentRevision).toBe('rev-old')
 })
 
 for (const width of [320, 390, 768, 900, 1024, 1440]) {
@@ -325,6 +395,28 @@ test(`source editor keeps failures visible and success follows the viewport at $
   await expect(page.getByRole('status')).toHaveCount(0)
 })
 }
+
+test('manual WS cache and forced recheck use distinct requests', async ({page}) => {
+  await page.setViewportSize({width:320,height:800})
+  const flags:boolean[]=[]
+  await page.route('**/api/subscriptions/official/generate', route => {
+    const {forceVerify}=route.request().postDataJSON()
+    flags.push(forceVerify)
+    return route.fulfill({json:{generationReport:{candidates:2,filtered:0,wsPassed:2,wsAttempted:2,wsCached:forceVerify?0:2,nodes:2}}})
+  })
+  await page.goto('/subscriptions')
+  await page.getByLabel('Token',{exact:true}).fill('fixture8')
+  await page.getByLabel('确认 Token').fill('fixture8')
+  await page.getByRole('button',{name:'保存并进入'}).click()
+  await page.getByRole('button',{name:'从已保存 IP 生成'}).click()
+  const report=page.getByRole('region',{name:'本次发布检查'})
+  await expect(report).toContainText('缓存命中 2')
+  await page.getByRole('button',{name:'重新校验并发布'}).click()
+  await expect(page.getByRole('status')).toHaveText('已重新校验并发布订阅')
+  await expect(report).not.toContainText('缓存命中')
+  expect(flags).toEqual([false,true])
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth)).toBe(false)
+})
 
 test('subscription links require successful first publication and preserve later snapshots', async ({page}) => {
   const item = {id:'official', name:'EdgePick official', profileIds:['official'], family:'dual', scheme:'all', nodeLimit:50, nodeCount:0, currentRevision:''}

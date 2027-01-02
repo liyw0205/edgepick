@@ -72,7 +72,8 @@ function addPort(){const port=Number(custom.value);if(!Number.isInteger(port)||p
         </div>
       </details>
       <DownloadSettings :value="config.optimization.download"/>
-      <label class="check"><input v-model="publish" type="checkbox"/>优选完成后发布订阅</label><label class="check"><input v-model="config.optimization.verifyWsBeforePublish" type="checkbox"/>发布前校验 HOST WebSocket</label>
+      <label class="check"><input v-model="publish" type="checkbox"/>优选完成后发布订阅</label><label class="check"><input v-model="config.optimization.verifyWsBeforePublish" type="checkbox"/>发布前校验 HOST WebSocket（默认关闭）</label>
+      <p v-if="config.optimization.verifyWsBeforePublish" class="muted">自动发布每次都重新校验。手动生成可复用成功结果 10 分钟、失败结果 1 分钟；网络变化后请用“重新校验并发布”。</p>
       <div class="form-actions row"><button type="button" @click="execute(false)"><Save :size="17"/>保存配置</button><button class="primary" type="submit"><Play :size="17"/>开始优选</button></div>
     </fieldset>
   </form>

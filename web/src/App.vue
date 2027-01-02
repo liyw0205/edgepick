@@ -150,7 +150,7 @@ onMounted(()=>{restorePage();window.addEventListener('popstate',restorePage);ini
         <Optimize v-if="page==='optimize'&&config" :config="config" :jobs="jobs" @updated="config=$event"/>
         <Results v-if="page==='results'&&config" :profile="config.optimization.activeProfile" :job-revision="jobRevision"/>
         <Sources v-if="page==='sources'&&config" :config="config" @updated="config=$event"/>
-        <Subscriptions v-if="page==='subscriptions'"/>
+        <Subscriptions v-if="page==='subscriptions'&&config" :verify-ws="config.optimization.verifyWsBeforePublish" :targets="config.targets||[]" :networks="config.networks||[]"/>
         <Schedules v-if="page==='schedules'"/>
         <Backups v-if="page==='backups'&&config" :config="config" @restored="restored"/>
         <Storage v-if="page==='storage'"/>

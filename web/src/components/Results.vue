@@ -16,14 +16,15 @@ const query=new URLSearchParams(location.search)
 const profile=ref(query.get('profile')||props.profile),family=ref(query.get('family')||''),scheme=ref(query.get('scheme')||''),port=ref(query.get('port')||''),run=ref(query.get('run')||''),data=ref<any>({items:[],history:[],total:0}),busy=ref(false),offset=ref(Number(query.get('offset'))||0)
 const region=ref(query.get('region')||''),maxLatencyMs=ref(query.get('maxLatencyMs')||''),metric=ref(query.get('metric')||'tcpMeanMs'),regions=ref<string[]>([])
 const filterDialog=ref(false),filterDraft=reactive({scheme:'',port:'' as string|number,region:'',maxLatencyMs:'' as string|number,metric:'tcpMeanMs'})
-const selected=ref<string[]>([]),selectionRun=ref(''),retestDialog=ref(false),starting=ref(false),publish=ref(false)
+const selected=ref<string[]>([]),selectionRun=ref(''),retestDialog=ref(false),starting=ref(false),publish=ref(false),retestMode=ref('merge')
+const retestModeNote=computed(()=>retestMode.value==='only'?'仅测模式会保存独立结果，不改变当前结果；它不会发布订阅。':retestMode.value==='replace'?'替换模式会把当前结果整体换成这批复测结果，未选中的节点将移除。':'合并模式会更新本次选中的节点，并保留当前快照中未选中的节点。')
 const allSelected=computed(()=>data.value.items.length>0&&data.value.items.every((row:any)=>selected.value.includes(key(row))))
 function key(row:any){return `${row.scheme}://${endpoint(row)}`}
 function selectPage(event:Event){selectionRun.value=data.value.snapshot?.runId||'';const keys=data.value.items.map(key);selected.value=(event.target as HTMLInputElement).checked?[...new Set([...selected.value,...keys])]:selected.value.filter(value=>!keys.includes(value))}
 async function retest(){
   if(!selectionRun.value||!selected.value.length)return
   starting.value=true
-  try{const config=await api('config');await api('jobs','POST',{profileId:profile.value,configRevision:config.revision,publishSubscriptions:publish.value,retest:{runId:selectionRun.value,endpoints:selected.value}});selected.value=[];retestDialog.value=false;notify('选中端点复测已启动')}
+   try{const config=await api('config');await api('jobs','POST',{profileId:profile.value,configRevision:config.revision,publishSubscriptions:publish.value&&retestMode.value!=='only',retest:{runId:selectionRun.value,endpoints:selected.value,retestMode:retestMode.value}});selected.value=[];retestDialog.value=false;notify('选中端点复测已启动')}
   catch(e){reportError(e)}finally{starting.value=false}
 }
 let controller:AbortController|undefined
@@ -82,7 +83,7 @@ onUnmounted(()=>{controller?.abort();controller=undefined})
     </form>
   </EditorDialog>
   <EditorDialog v-if="retestDialog" title="复测选中端点" :busy="starting" @close="!starting&&(retestDialog=false)">
-    <form class="form-stack" @submit.prevent="retest"><dl class="details"><div><dt>原结果版本</dt><dd>{{selectionRun}}</dd></div><div><dt>选中端点</dt><dd>{{selected.length}}</dd></div><div><dt>测试配置</dt><dd>当前已保存配置</dd></div></dl><label class="check"><input v-model="publish" type="checkbox" :disabled="starting"/>复测成功后发布订阅</label><button class="primary" :disabled="starting||busy||!selected.length" type="submit"><Play :size="17"/>开始复测</button></form>
+     <form class="form-stack" @submit.prevent="retest"><dl class="details"><div><dt>原结果版本</dt><dd>{{selectionRun}}</dd></div><div><dt>选中端点</dt><dd>{{selected.length}}</dd></div><div><dt>测试配置</dt><dd>当前已保存配置</dd></div></dl><label>复测结果<select v-model="retestMode" :disabled="starting"><option value="merge">合并到当前结果</option><option value="only">仅保存复测结果</option><option value="replace">替换当前结果</option></select></label><p class="muted">{{retestModeNote}}</p><label class="check"><input v-model="publish" type="checkbox" :disabled="starting||retestMode==='only'"/>复测成功后发布订阅</label><button class="primary" :disabled="starting||busy||!selected.length" type="submit"><Play :size="17"/>开始复测</button></form>
   </EditorDialog>
   <EditorDialog v-if="manualCopy" title="复制端点" @close="manualCopy=''">
     <label>IP / 端口<input class="mono" :value="manualCopy" readonly @focus="($event.target as HTMLInputElement).select()"/></label>

@@ -59,6 +59,7 @@ for (const width of [320, 390, 1440]) {
     await page.getByLabel('Token', { exact: true }).fill('fixture8')
     await page.getByLabel('确认 Token').fill('fixture8')
     await page.getByRole('button', { name: '保存并进入' }).click()
+    await expect(page.getByRole('button', { name: '保存保留策略' })).toBeEnabled()
     await page.getByRole('switch', { name: '启用自动清理' }).check()
     await page.getByLabel('每个配置保留历史快照').fill('5')
     await page.getByRole('button', { name: '保存保留策略' }).click()

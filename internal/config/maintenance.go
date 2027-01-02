@@ -38,10 +38,14 @@ func (o RetentionOptions) Validate() error {
 }
 
 type HealthOptions struct {
-	Enabled         bool `json:"enabled"`
-	IntervalMinutes int  `json:"intervalMinutes"`
-	MaxEndpoints    int  `json:"maxEndpoints"`
-	TimeoutSeconds  int  `json:"timeoutSeconds"`
+	Enabled                 bool `json:"enabled"`
+	IntervalMinutes         int  `json:"intervalMinutes"`
+	MaxEndpoints            int  `json:"maxEndpoints"`
+	TimeoutSeconds          int  `json:"timeoutSeconds"`
+	ConsecutiveFailures     int  `json:"consecutiveFailures"`
+	MinimumAvailablePercent int  `json:"minimumAvailablePercent"`
+	FallbackEnabled         bool `json:"fallbackEnabled"`
+	ReoptimizeEnabled       bool `json:"reoptimizeEnabled"`
 }
 
 func (o HealthOptions) Effective() HealthOptions {
@@ -54,12 +58,18 @@ func (o HealthOptions) Effective() HealthOptions {
 	if o.TimeoutSeconds == 0 {
 		o.TimeoutSeconds = 30
 	}
+	if o.ConsecutiveFailures == 0 {
+		o.ConsecutiveFailures = 3
+	}
+	if o.MinimumAvailablePercent == 0 {
+		o.MinimumAvailablePercent = 50
+	}
 	return o
 }
 
 func (o HealthOptions) Validate() error {
 	o = o.Effective()
-	if o.IntervalMinutes < 5 || o.IntervalMinutes > 10080 || o.MaxEndpoints < 1 || o.MaxEndpoints > 50 || o.TimeoutSeconds < 1 || o.TimeoutSeconds > 120 {
+	if o.IntervalMinutes < 5 || o.IntervalMinutes > 10080 || o.MaxEndpoints < 1 || o.MaxEndpoints > 50 || o.TimeoutSeconds < 1 || o.TimeoutSeconds > 120 || o.ConsecutiveFailures < 1 || o.ConsecutiveFailures > 100 || o.MinimumAvailablePercent < 1 || o.MinimumAvailablePercent > 100 {
 		return errors.New("health interval, endpoint count or timeout out of range")
 	}
 	return nil

@@ -2,9 +2,11 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,6 +30,10 @@ type service struct {
 	restart         int
 	deadline        time.Time
 	configure       func(*exec.Cmd)
+	Optimization    map[string]any `json:"optimization,omitempty"`
+	optimizationID  string
+	optimizationAt  time.Time
+	discoveryAt     time.Time
 }
 
 type event struct {
@@ -157,6 +163,36 @@ func (s *service) finish(err error) {
 }
 
 func (s *service) tick() bool {
+	changed := false
+	if s.State == "running" && s.optimizationID == "" && (s.Optimization == nil || s.Optimization["state"] != "running") && time.Now().After(s.discoveryAt) {
+		s.discoveryAt = time.Now().Add(2 * time.Second)
+		var response struct {
+			Items []map[string]any `json:"items"`
+		}
+		if err := s.requestAPI(http.MethodGet, "/api/jobs", nil, &response); err == nil {
+			for _, job := range response.Items {
+				if job["state"] == "running" {
+					if id, ok := job["id"].(string); ok && id != "" {
+						s.optimizationID, s.Optimization = id, job
+						s.optimizationAt = time.Time{}
+						changed = true
+						break
+					}
+				}
+			}
+		}
+	}
+	if s.optimizationID != "" && time.Now().After(s.optimizationAt) {
+		s.optimizationAt = time.Now().Add(time.Second)
+		changed = true
+		s.Optimization = nil
+		if err := s.requestAPI(http.MethodGet, "/api/jobs/"+s.optimizationID, nil, &s.Optimization); err != nil {
+			s.Optimization = map[string]any{"id": s.optimizationID, "state": "error", "error": err.Error()}
+			s.optimizationID = ""
+		} else if state, _ := s.Optimization["state"].(string); state != "running" {
+			s.optimizationID = ""
+		}
+	}
 	if s.State == "stopping" && time.Now().After(s.deadline) {
 		s.child.Process.Kill()
 		s.deadline = time.Now().Add(time.Second)
@@ -180,5 +216,84 @@ func (s *service) tick() bool {
 			s.log(e.line)
 		}
 	}
-	return n > 0
+	return changed || n > 0
+}
+
+// requestAPI uses the existing loopback control API; it never exposes the
+// control key to the embedded WebView.
+func (s *service) requestAPI(method, path string, body any, out any) error {
+	if s.State != "running" || s.URL == "" {
+		return fmt.Errorf("本地服务尚未运行")
+	}
+	key, err := os.ReadFile(filepath.Join(s.dir, "control.key"))
+	if err != nil || strings.TrimSpace(string(key)) == "" {
+		return fmt.Errorf("读取本地控制密钥失败")
+	}
+	var data []byte
+	if body != nil {
+		data, err = json.Marshal(body)
+		if err != nil {
+			return err
+		}
+	}
+	req, err := http.NewRequest(method, strings.TrimSuffix(s.URL, "/")+path, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("X-EdgePick-Control", strings.TrimSpace(string(key)))
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		var problem struct {
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&problem)
+		if problem.Error.Message != "" {
+			return fmt.Errorf("%s", problem.Error.Message)
+		}
+		return fmt.Errorf("本地 API 返回 HTTP %d", resp.StatusCode)
+	}
+	if out != nil {
+		return json.NewDecoder(resp.Body).Decode(out)
+	}
+	return nil
+}
+
+func (s *service) startOptimization() error {
+	if s.optimizationID != "" {
+		return fmt.Errorf("已有优选任务正在运行")
+	}
+	var config map[string]any
+	if err := s.requestAPI(http.MethodGet, "/api/config", nil, &config); err != nil {
+		return err
+	}
+	optimization, _ := config["optimization"].(map[string]any)
+	profile, _ := optimization["activeProfile"].(string)
+	revision, _ := config["revision"].(float64)
+	var job map[string]any
+	if err := s.requestAPI(http.MethodPost, "/api/jobs", map[string]any{"profileId": profile, "configRevision": int64(revision)}, &job); err != nil {
+		return err
+	}
+	id, _ := job["id"].(string)
+	if id == "" {
+		return fmt.Errorf("本地 API 未返回任务编号")
+	}
+	s.optimizationID, s.Optimization = id, job
+	s.optimizationAt = time.Now()
+	return nil
+}
+
+func (s *service) cancelOptimization() error {
+	if s.optimizationID == "" {
+		return fmt.Errorf("没有正在运行的优选任务")
+	}
+	return s.requestAPI(http.MethodPost, "/api/jobs/"+s.optimizationID+"/cancel", map[string]any{}, nil)
 }

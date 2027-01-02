@@ -26,22 +26,32 @@ import (
 )
 
 type Subscription struct {
-	ID                string                        `json:"id"`
-	Name              string                        `json:"name"`
-	NameTemplate      string                        `json:"nameTemplate"`
-	ProfileIDs        []string                      `json:"profileIds"`
-	Family            string                        `json:"family"`
-	Scheme            string                        `json:"scheme"`
-	NodeLimit         int                           `json:"nodeLimit"`
-	MinimumNodes      int                           `json:"minimumNodes"`
-	MaxResultAgeHours int                           `json:"maxResultAgeHours"`
-	SortMetric        string                        `json:"sortMetric,omitempty"`
-	Revision          int64                         `json:"revision"`
-	CurrentRevision   string                        `json:"currentRevision"`
-	NodeCount         int                           `json:"nodeCount"`
-	GeneratedAt       *time.Time                    `json:"generatedAt,omitempty"`
-	Key               string                        `json:"key,omitempty"`
-	GenerationReport  *model.PublicationDiagnostics `json:"generationReport,omitempty"`
+	ID                 string                        `json:"id"`
+	Name               string                        `json:"name"`
+	NameTemplate       string                        `json:"nameTemplate"`
+	ProfileIDs         []string                      `json:"profileIds"`
+	Family             string                        `json:"family"`
+	Scheme             string                        `json:"scheme"`
+	NodeLimit          int                           `json:"nodeLimit"`
+	MinimumNodes       int                           `json:"minimumNodes"`
+	MaxResultAgeHours  int                           `json:"maxResultAgeHours"`
+	SortMetric         string                        `json:"sortMetric,omitempty"`
+	QualityPolicy      string                        `json:"qualityPolicy,omitempty"`
+	IncludeRegions     []string                      `json:"includeRegions,omitempty"`
+	Ports              []int                         `json:"ports,omitempty"`
+	MinDownloadMiBps   float64                       `json:"minDownloadMiBps,omitempty"`
+	MaxLatencyMs       float64                       `json:"maxLatencyMs,omitempty"`
+	MaxLossPercent     *float64                      `json:"maxLossPercent,omitempty"`
+	MinCoveragePercent int                           `json:"minCoveragePercent,omitempty"`
+	MaxDropPercent     int                           `json:"maxDropPercent,omitempty"`
+	TargetID           string                        `json:"targetId,omitempty"`
+	NetworkID          string                        `json:"networkId,omitempty"`
+	Revision           int64                         `json:"revision"`
+	CurrentRevision    string                        `json:"currentRevision"`
+	NodeCount          int                           `json:"nodeCount"`
+	GeneratedAt        *time.Time                    `json:"generatedAt,omitempty"`
+	Key                string                        `json:"key,omitempty"`
+	GenerationReport   *model.PublicationDiagnostics `json:"generationReport,omitempty"`
 }
 type Publication struct {
 	ID                   string                        `json:"id"`
@@ -64,19 +74,26 @@ type SnapshotReference struct {
 	ConfigRevision int64     `json:"configRevision"`
 }
 type Manager struct {
-	mu          sync.Mutex
-	generateMu  sync.Mutex
-	store       *store.Store
-	items       []Subscription
-	Results     func(string, string) (model.Snapshot, error)
-	Verify      func(context.Context, model.Candidate, config.Optimization, config.Edgetunnel) error
-	Blocked     func() bool
-	Maintenance *maintenance.Coordinator
-	active      atomic.Bool
+	mu               sync.Mutex
+	generateMu       sync.Mutex
+	store            *store.Store
+	items            []Subscription
+	Results          func(string, string) (model.Snapshot, error)
+	Verify           func(context.Context, model.Candidate, config.Optimization, config.Edgetunnel) error
+	Blocked          func() bool
+	Maintenance      *maintenance.Coordinator
+	active           atomic.Bool
+	wsCache          *wsVerdictCache
+	wsRevision       int64
+	progressMu       sync.Mutex
+	progressID       string
+	progressCancel   context.CancelFunc
+	progressReport   *model.PublicationDiagnostics
+	progressSnapshot *model.PublicationDiagnostics
 }
 
 func Open(s *store.Store, results func(string, string) (model.Snapshot, error)) (*Manager, error) {
-	m := &Manager{store: s, Results: results, Verify: (probe.Prober{}).VerifyWS}
+	m := &Manager{store: s, Results: results, Verify: (probe.Prober{}).VerifyWS, wsCache: newWSCache()}
 	if err := s.ReadJSON("state/subscriptions.json", &m.items); errors.Is(err, os.ErrNotExist) {
 		for _, id := range []string{"official", "relay"} {
 			m.items = append(m.items, Subscription{ID: id, Name: "EdgePick " + id, NameTemplate: DefaultNameTemplate, ProfileIDs: []string{id}, Family: "dual", Scheme: "all", NodeLimit: 50, Revision: 1, Key: store.Secret()})
@@ -111,6 +128,8 @@ func cloneItem(s Subscription, secret bool) Subscription {
 		s.NameTemplate = DefaultNameTemplate
 	}
 	s.ProfileIDs = append([]string{}, s.ProfileIDs...)
+	s.IncludeRegions = append([]string{}, s.IncludeRegions...)
+	s.Ports = append([]int{}, s.Ports...)
 	if !secret {
 		s.Key = ""
 	}
@@ -129,6 +148,9 @@ func (m *Manager) List() []Subscription {
 const bandwidthMetric = "downloadMiBps"
 
 func valid(s Subscription) error {
+	if err := validateQualityPolicy(s); err != nil {
+		return err
+	}
 	if s.SortMetric != "" && s.SortMetric != "inherit" && s.SortMetric != bandwidthMetric && !optimizer.ValidMetric(s.SortMetric) {
 		return errors.New("invalid subscription sort metric")
 	}
@@ -303,7 +325,24 @@ func downloadSpeed(r model.Result) *float64 {
 	return &r.Download.MiBps
 }
 
-func subscriptionLess(a, b model.Result, metric string, inherit bool) bool {
+func subscriptionLess(a, b model.Result, metric string, inherit bool, policy string) bool {
+	if policy == "quality" || policy == "strict" {
+		if a.LossPercent != b.LossPercent {
+			return a.LossPercent < b.LossPercent
+		}
+		if x, y := downloadSpeed(a), downloadSpeed(b); (x == nil) != (y == nil) {
+			return x != nil
+		} else if x != nil && *x != *y {
+			return *x > *y
+		}
+	} else if policy == "balanced" {
+		if a.TraceVerified != b.TraceVerified {
+			return a.TraceVerified
+		}
+		if x, y := downloadSpeed(a), downloadSpeed(b); (x == nil) != (y == nil) {
+			return x != nil
+		}
+	}
 	if inherit {
 		return optimizer.Less(a, b, metric)
 	}
@@ -323,8 +362,28 @@ func subscriptionLess(a, b model.Result, metric string, inherit bool) bool {
 	return optimizer.Less(a, b, metric)
 }
 
-// Publication switches the pointer only after all four formats have been encoded and saved.
-func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (out Subscription, err error) {
+// Generate always performs fresh checks when enabled for automatic publication.
+func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (Subscription, error) {
+	return m.generate(ctx, c, id, false, false)
+}
+
+// GenerateFromSaved allows manual retries to reuse WS results. An explicit
+// recheck verifies this request even if the saved default is off.
+func (m *Manager) GenerateFromSaved(ctx context.Context, c config.Config, id string, forceVerify bool) (Subscription, error) {
+	return m.GenerateFromSavedWithConfirmation(ctx, c, id, forceVerify, false)
+}
+
+// GenerateFromSavedWithConfirmation includes explicit acknowledgement of a
+// configured projected node-count drop while preserving the legacy entry point.
+func (m *Manager) GenerateFromSavedWithConfirmation(ctx context.Context, c config.Config, id string, forceVerify, confirmDrop bool) (Subscription, error) {
+	if forceVerify {
+		c.Optimization.VerifyWSBeforePublish = true
+	}
+	return m.generate(ctx, c, id, !forceVerify, confirmDrop)
+}
+
+// Switch the publication pointer only after all four formats are saved.
+func (m *Manager) generate(ctx context.Context, c config.Config, id string, reuseWS, confirmDrop bool) (out Subscription, err error) {
 	release, err := m.Maintenance.Work()
 	if err != nil {
 		return Subscription{}, err
@@ -332,11 +391,23 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (out
 	defer release()
 	report := &model.PublicationDiagnostics{}
 	defer func() { out.GenerationReport = report }()
-	if c.Edgetunnel.Host == "" || c.Edgetunnel.UUID == "" {
-		return Subscription{}, errors.New("configure HOST and UUID before generating subscriptions")
-	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	m.generateMu.Lock()
 	defer m.generateMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return Subscription{}, err
+	}
+	m.progressMu.Lock()
+	m.progressID, m.progressCancel, m.progressReport, m.progressSnapshot = id, cancel, report, report.Clone()
+	m.progressMu.Unlock()
+	defer func() {
+		m.progressMu.Lock()
+		if m.progressID == id {
+			m.progressID, m.progressCancel, m.progressReport, m.progressSnapshot = "", nil, nil, nil
+		}
+		m.progressMu.Unlock()
+	}()
 	m.active.Store(true)
 	defer m.active.Store(false)
 	if m.Blocked != nil && m.Blocked() {
@@ -354,8 +425,21 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (out
 	if s.ID == "" {
 		return s, os.ErrNotExist
 	}
+	target, targetErr := ResolveSubscriptionTarget(c, s)
+	if targetErr != nil {
+		return s, targetErr
+	}
+	c.Edgetunnel = target
+	if c.Edgetunnel.Host == "" || c.Edgetunnel.UUID == "" {
+		return s, errors.New("configure HOST and UUID for the selected connection target before generating subscriptions")
+	}
+	if m.wsRevision != c.Revision {
+		m.wsCache.invalidate()
+		m.wsRevision = c.Revision
+	}
 	report.MinimumNodes, report.MaxResultAgeHours = s.MinimumNodes, s.MaxResultAgeHours
 	var results []model.Result
+	previewSnapshots := make([]model.Snapshot, 0, len(s.ProfileIDs))
 	var sources []SnapshotReference
 	limits := map[string]config.Optimization{}
 	metric := s.SortMetric
@@ -368,6 +452,7 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (out
 		if err != nil {
 			return s, fmt.Errorf("no saved results for %s", profile)
 		}
+		previewSnapshots = append(previewSnapshots, snapshot)
 		if s.MaxResultAgeHours > 0 {
 			age := time.Since(snapshot.FinishedAt)
 			if snapshot.FinishedAt.IsZero() || age > time.Duration(s.MaxResultAgeHours)*time.Hour {
@@ -389,8 +474,15 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (out
 		}
 		for _, r := range snapshot.Results {
 			report.Candidates++
+			if r.Download != nil && (r.Download.State == "passed" || r.Download.State == "failed") {
+				report.DownloadMeasured++
+			}
 			r.Source = profile
 			r.Region = region.Name(r.Colo)
+			if !qualityPasses(s, r) {
+				report.QualityFiltered++
+				continue
+			}
 			if !r.TraceVerified || s.Family == "ipv4" && !r.IP.Is4() || s.Family == "ipv6" && !r.IP.Is6() || s.Scheme != "all" && s.Scheme != r.Scheme {
 				report.Filtered++
 				continue
@@ -398,8 +490,21 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (out
 			results = append(results, r)
 		}
 	}
+	if s.MaxDropPercent > 0 && s.CurrentRevision != "" {
+		var current Publication
+		if err := m.store.ReadJSON("subscriptions/"+s.ID+"/"+s.CurrentRevision+".json", &current); err != nil {
+			return s, errors.New("cannot verify node-count protection because the current publication is unavailable")
+		}
+		if _, err := BuildPreview(s, c, previewSnapshots, current, confirmDrop); err != nil {
+			return s, err
+		}
+	}
+	if report.Candidates > 0 {
+		report.CoveragePercent = float64(report.DownloadMeasured) * 100 / float64(report.Candidates)
+	}
+	m.updateProgress(report)
 	sort.SliceStable(results, func(i, j int) bool {
-		return subscriptionLess(results[i], results[j], metric, inherit)
+		return subscriptionLess(results[i], results[j], metric, inherit, s.QualityPolicy)
 	})
 	// Only distinct, WS-valid nodes consume profile and regional retention slots.
 	profileCounts, regionCounts := map[string]int{}, map[string]map[string]int{}
@@ -441,10 +546,12 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (out
 		}
 		nodes = append(nodes, node)
 	}
-	if c.Optimization.VerifyWSBeforePublish {
-		// Verify in ordered batches, filling the publishable node set as results
-		// arrive and stopping as soon as the subscription is full. Caching verdicts
-		// is intentionally avoided: a stale success would mask a later edge outage.
+	var wsStarted time.Time
+	if c.Optimization.VerifyWSBeforePublish || s.QualityPolicy == "strict" {
+		wsStarted = time.Now()
+		round := verificationRound(ctx)
+		namespace := CacheNamespace(s.TargetID, s.NetworkID)
+		// Merge hits and live checks in rank order, not completion order.
 		report.Diagnostics = &model.ProbeDiagnostics{}
 		// WS verification only needs a fast handshake, so cap its timeouts below
 		// the full latency-probe values to cut the slow-endpoint tail.
@@ -460,9 +567,11 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (out
 			batch = 1
 		}
 		type verified struct {
-			r   model.Result
-			ok  bool
-			err error
+			r        model.Result
+			ok       bool
+			err      error
+			cached   bool
+			roundHit bool
 		}
 		for start := 0; start < len(results) && len(nodes) < s.NodeLimit; start += batch {
 			group := results[start:min(start+batch, len(results))]
@@ -475,9 +584,25 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (out
 					defer wg.Done()
 					for i := range work {
 						r := group[i]
-						err := m.Verify(ctx, r.Candidate, verifyOptions, c.Edgetunnel)
+						var err error
+						cached := false
+						roundHit := false
+						if round != nil {
+							err, roundHit = round.get(r, c.Edgetunnel, round.now(), namespace)
+						} else if reuseWS && s.QualityPolicy != "strict" {
+							err, cached = m.wsCache.get(r, c.Edgetunnel, m.wsCache.now(), namespace)
+						}
+						if !cached && !roundHit {
+							err = m.Verify(ctx, r.Candidate, verifyOptions, c.Edgetunnel)
+							if ctx.Err() == nil {
+								m.wsCache.put(r, c.Edgetunnel, err, m.wsCache.now(), namespace)
+								if round != nil {
+									round.put(r, c.Edgetunnel, err, round.now(), namespace)
+								}
+							}
+						}
 						r.WSVerified = err == nil
-						out[i] = verified{r, err == nil, err}
+						out[i] = verified{r, err == nil, err, cached, roundHit}
 					}
 				}()
 			}
@@ -502,8 +627,18 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (out
 				if v.ok {
 					report.WSPassed++
 				}
+				if v.cached {
+					report.WSCached++
+					continue
+				}
+				if v.roundHit {
+					report.WSRoundReused++
+					continue
+				}
+				report.WSHandshakes++
 				optimizer.RecordProbe(report.Diagnostics, v.r.Candidate, nil, v.err)
 			}
+			m.updateProgress(report)
 			for _, v := range out {
 				if !v.ok {
 					continue
@@ -525,12 +660,20 @@ func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (out
 			}
 		}
 	}
+	if !wsStarted.IsZero() && report.WSAttempted > 0 {
+		report.WSElapsedMs = float64(time.Since(wsStarted)) / float64(time.Millisecond)
+	}
 	report.Nodes = len(nodes)
+	m.updateProgress(report)
 	if len(nodes) == 0 {
 		return s, errors.New("no nodes passed subscription filters and WS verification; previous revision preserved")
 	}
 	if s.MinimumNodes > 0 && len(nodes) < s.MinimumNodes {
 		return s, fmt.Errorf("only %d nodes passed subscription filters; minimum is %d; previous revision preserved", len(nodes), s.MinimumNodes)
+	}
+	// The projected count is only an upper bound when WS checks are enabled.
+	if !confirmDrop && s.MaxDropPercent > 0 && s.NodeCount > len(nodes) && (s.NodeCount-len(nodes))*100 > s.NodeCount*s.MaxDropPercent {
+		return s, fmt.Errorf("node count fell from %d to %d after verification; previous revision preserved", s.NodeCount, len(nodes))
 	}
 	// WS verification can take long enough for a previously fresh snapshot to expire.
 	if s.MaxResultAgeHours > 0 {

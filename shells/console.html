@@ -23,7 +23,8 @@ main{flex:1;overflow:auto}section{width:90%;max-width:860px;margin:clamp(20px,5v
  <div class="address"><span class="scope-switch" id="bind" role="group" aria-label="监听范围"><button type="button" data-bind="127.0.0.1" aria-pressed="true">本机</button><button type="button" data-bind="0.0.0.0" aria-pressed="false">全局</button></span><span>:</span><input id="port" inputmode="numeric" maxlength="5" required pattern="[0-9]{1,5}" disabled></div>
  <p id="hint">仅本机可访问。</p></div>
 <label class="autostart"><input id="autostart" type="checkbox" disabled><span><strong>打开应用时自动启动服务</strong><br>下次进入应用时沿用当前端口和监听范围</span></label>
-<div class="row" id="actions"><span><button id="primary" disabled>启动服务</button><button id="stop" disabled>停止服务</button></span><button id="open" disabled>浏览器打开 ↗</button></div>
+ <div class="row" id="actions"><span><button id="primary" disabled>启动服务</button><button id="stop" disabled>停止服务</button></span><button id="open" disabled>浏览器打开 ↗</button></div>
+ <div class="row"><button id="manage" type="button" aria-pressed="false" disabled>管理页面</button></div>
 <p id="error" role="alert"></p>
 <hr><div class="row"><h2>服务日志</h2><button id="clear" disabled>清空日志</button></div>
 <pre id="logs" tabindex="0">暂无日志</pre>
@@ -35,7 +36,7 @@ const el=id=>document.getElementById(id);
 const bridge=window.EdgePick || (window.chrome && window.chrome.webview);
 const names={stopped:'已停止',starting:'正在启动',running:'运行中',stopping:'正在停止',error:'启动或运行失败'};
 const port=el('port'), bind=el('bind'), autostart=el('autostart'), logs=el('logs');
-let running=false, lastPort, selectedBind='127.0.0.1', selectionDirty=false, confirmResolve=null, confirmReturnFocus=null;
+let running=false, lastPort, selectedBind='127.0.0.1', selectionDirty=false, confirmResolve=null, confirmReturnFocus=null, navigationPending=false, managementOpen=false;
 function send(type,fields={}) { if(bridge) bridge.postMessage(JSON.stringify({type,...fields})); }
 function updateHint(state){
   el('hint').textContent=state==='running'?'服务运行中，修改端口或监听范围后请重启服务。':selectedBind==='0.0.0.0'?'将监听所有网络接口，启动后可供局域网访问。':'仅本机可访问，启动后可用浏览器打开管理页面。';
@@ -73,6 +74,10 @@ window.edgeUpdate=s=>{
   autostart.checked=!!s.autostart; autostart.disabled=busy;
   port.disabled=el('primary').disabled=busy;
   el('open').disabled=el('stop').disabled=!running;
+  el('manage').disabled=busy;
+  el('manage').setAttribute('aria-pressed',String(managementOpen));
+  if(s.state==='error'&&navigationPending)navigationPending=false;
+  if(running&&navigationPending&&!managementOpen){navigationPending=false;managementOpen=true;send('page',{visible:true,reload:true});el('manage').setAttribute('aria-pressed','true')}
   el('primary').textContent=running?'重启服务':'启动服务';
   updateHint(s.state);
   el('error').textContent=s.error||'';
@@ -95,6 +100,13 @@ bind.onclick=async e=>{
   if(running)send('restart',{port:n,bind:next});
 };
 autostart.onchange=()=>send('autostart',{enabled:autostart.checked});
+el('manage').onclick=async()=>{
+  if(el('manage').disabled)return;
+  if(running){managementOpen=!managementOpen;el('manage').setAttribute('aria-pressed',String(managementOpen));send('page',{visible:managementOpen,reload:false});return}
+  const n=validPort();if(!n)return;
+  if(!await askConfirm('服务尚未运行。启动服务并打开管理页面吗？','启动并进入管理页面'))return;
+  navigationPending=true;managementOpen=false;send('start',{port:n,bind:selectedBind});
+};
 for(const id of ['stop','clear','open']) el(id).onclick=()=>send(id);
 send('ready');
 </script>

@@ -33,6 +33,7 @@ func operation(dir string, args []string) error {
 	scheme := f.String("scheme", "", "result scheme")
 	port := f.String("port", "", "result port")
 	publish := f.Bool("publish", false, "publish subscriptions after optimization")
+	forceVerify := f.Bool("force-verify", false, "ignore cached WS verdicts when generating a subscription")
 	asJSON := f.Bool("json", false, "JSON output")
 	detach := f.Bool("detach", false, "return after starting task")
 	base := f.String("base-url", "", "public HTTP(S) origin")
@@ -162,7 +163,8 @@ func operation(dir string, args []string) error {
 		}
 		switch action {
 		case "generate":
-			data, err := c.Request("POST", "/api/subscriptions/"+url.PathEscape(id)+"/generate", nil)
+			request := map[string]any{"forceVerify": *forceVerify}
+			data, err := c.Request("POST", "/api/subscriptions/"+url.PathEscape(id)+"/generate", request)
 			if err == nil {
 				pretty(data)
 			}

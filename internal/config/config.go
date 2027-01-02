@@ -29,6 +29,21 @@ type Edgetunnel struct {
 	WSPath     string `json:"wsPath"`
 	ServerName string `json:"serverName"`
 }
+
+// ConnectionTarget is an explicitly configured Edgetunnel endpoint. UUID is a secret.
+type ConnectionTarget struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Edgetunnel
+}
+
+// NetworkProfile stores only a user-entered label and a non-sensitive fingerprint.
+// It deliberately contains no SSID or platform-discovered network information.
+type NetworkProfile struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Fingerprint string `json:"fingerprint"`
+}
 type Optimization struct {
 	ActiveProfile           string          `json:"activeProfile"`
 	Workers                 int             `json:"workers"`
@@ -74,6 +89,8 @@ type Config struct {
 	Update        updater.ChannelSettings `json:"update"`
 	Retention     RetentionOptions        `json:"retention"`
 	Health        HealthOptions           `json:"health"`
+	Targets       []ConnectionTarget      `json:"targets,omitempty"`
+	Networks      []NetworkProfile        `json:"networks,omitempty"`
 }
 
 func Default() Config {
@@ -103,6 +120,7 @@ func Load(s *store.Store) (Config, error) {
 	if err != nil {
 		return c, err
 	}
+	c = NormalizeConfigTargets(c)
 	if c.SchemaVersion == 1 {
 		if c.Optimization.TopN == 50 {
 			c.Optimization.TopN = 100
@@ -136,6 +154,9 @@ func (c Config) Clone() Config {
 func (s Server) Address() string { return net.JoinHostPort(s.Bind, strconv.Itoa(s.Port)) }
 
 func (c Config) Validate() error {
+	if err := ValidateConfigTargets(c); err != nil {
+		return err
+	}
 	if err := c.Retention.Validate(); err != nil {
 		return err
 	}

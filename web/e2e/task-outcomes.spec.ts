@@ -43,7 +43,8 @@ for (const width of [320, 390, 1440]) {
     await expect(page.locator('.toast.alert')).toContainText('部分完成，IP 已保存')
     const nav=async(name:string)=>{if(width<1024)await page.getByTitle('打开导航').click();await page.getByRole('navigation').getByRole('button',{name,exact:true}).click()}
     await nav('日志')
-    await page.getByLabel('日志分类').selectOption('schedules')
+    await page.getByLabel('程序更新').uncheck()
+    await page.getByLabel('优选任务').uncheck()
     await expect(page.locator('.log-row')).toContainText('部分完成')
     await page.getByRole('button',{name:'查看结果'}).click()
     const detail=page.getByRole('dialog',{name:'日志详情'})

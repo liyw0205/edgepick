@@ -2,7 +2,10 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -189,5 +192,86 @@ func TestOnlyExpectedReadyLineAndBoundedLogs(t *testing.T) {
 	s.log("</script>")
 	if len(s.Logs) != 200 || s.Logs[0] != "2" || strings.Contains(s.snapshot(), "</script>") {
 		t.Fatal(s.snapshot())
+	}
+}
+
+func TestOptimizationUsesLocalControlAPI(t *testing.T) {
+	var polls, cancels int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-EdgePick-Control") != "fixture-control" {
+			http.Error(w, "missing control", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/config":
+			fmt.Fprint(w, `{"revision":17,"optimization":{"activeProfile":"relay"}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/jobs":
+			var request struct {
+				ProfileID      string `json:"profileId"`
+				ConfigRevision int64  `json:"configRevision"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.ProfileID != "relay" || request.ConfigRevision != 17 {
+				t.Errorf("unexpected start request: %+v err=%v", request, err)
+			}
+			fmt.Fprint(w, `{"id":"job-fixture","state":"running","stage":"probe"}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/jobs/job-fixture":
+			polls++
+			fmt.Fprint(w, `{"id":"job-fixture","state":"running","stage":"probe","progress":{"done":2,"total":9,"passed":1,"failed":1}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/jobs/job-fixture/cancel":
+			cancels++
+			fmt.Fprint(w, `{"ok":true}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "control.key"), []byte("fixture-control"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := newService(dir, "unused")
+	s.State, s.URL = "running", server.URL+"/"
+	if err := s.startOptimization(); err != nil {
+		t.Fatal(err)
+	}
+	if s.optimizationID != "job-fixture" {
+		t.Fatalf("job was not tracked: %+v", s.Optimization)
+	}
+	s.optimizationAt = time.Now().Add(-time.Second)
+	if !s.tick() || polls != 1 || s.Optimization["stage"] != "probe" {
+		t.Fatalf("progress was not polled: %+v polls=%d", s.Optimization, polls)
+	}
+	if err := s.cancelOptimization(); err != nil || cancels != 1 {
+		t.Fatalf("cancel request: cancels=%d err=%v", cancels, err)
+	}
+}
+
+func TestDiscoversRunningOptimization(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-EdgePick-Control") != "fixture-control" {
+			http.Error(w, "missing control", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/jobs" {
+			fmt.Fprint(w, `{"items":[{"id":"external-job","state":"running","stage":"probe"}]}`)
+			return
+		}
+		if r.URL.Path == "/api/jobs/external-job" {
+			fmt.Fprint(w, `{"id":"external-job","state":"succeeded","resultCount":8}`)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "control.key"), []byte("fixture-control"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := newService(dir, "unused")
+	s.State, s.URL = "running", server.URL+"/"
+	if !s.tick() || s.optimizationID != "" || s.Optimization["id"] != "external-job" || s.Optimization["state"] != "succeeded" {
+		t.Fatalf("running job not discovered and refreshed: %+v", s.Optimization)
 	}
 }

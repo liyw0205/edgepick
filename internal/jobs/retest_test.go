@@ -154,3 +154,71 @@ func TestRetestCancelKeepsCurrent(t *testing.T) {
 		t.Fatal("cancel replaced pointer")
 	}
 }
+
+func TestRetestModesPreserveOnlyAndMergeLatestSnapshot(t *testing.T) {
+	s, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	m, err := Open(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	m.Families = func() (bool, bool) { return true, true }
+	c := config.Default()
+	c.Optimization.Download.Enabled = false
+	c.Optimization.TopN = 10
+	oldTime := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	rows := []model.Result{
+		{Candidate: model.Candidate{IP: netip.MustParseAddr("192.0.2.1"), Port: 443, Scheme: "https"}, TraceVerified: true, TCPMeanMs: 10, MeasuredAt: oldTime},
+		{Candidate: model.Candidate{IP: netip.MustParseAddr("192.0.2.2"), Port: 443, Scheme: "https"}, TraceVerified: true, TCPMeanMs: 20, MeasuredAt: oldTime},
+	}
+	if err = s.WriteJSON("results/relay/base/snapshot.json", model.Snapshot{RunID: "base", ProfileID: "relay", Results: rows, FinishedAt: oldTime}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.WriteJSON("state/relay-current.json", map[string]string{"runId": "base"}); err != nil {
+		t.Fatal(err)
+	}
+	m.Probe = func(_ context.Context, c model.Candidate, _ config.Optimization) (model.Result, error) {
+		return model.Result{Candidate: c, TraceVerified: true, TCPMeanMs: 3, Colo: "HKG"}, nil
+	}
+	key := rows[0].Key()
+	job, err := m.StartRetestMode(c, "relay", "base", []string{key}, false, "only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := awaitRetest(t, m, job.ID); got.State != "succeeded" {
+		t.Fatalf("only retest: %+v", got)
+	}
+	current, err := m.Results("relay", "")
+	if err != nil || current.RunID != "base" {
+		t.Fatalf("only retest changed current pointer: %+v %v", current, err)
+	}
+	only, err := m.Results("relay", job.ID)
+	if err != nil || len(only.Results) != 1 || only.Results[0].MeasuredAt.IsZero() {
+		t.Fatalf("only result not stored with measurement time: %+v %v", only, err)
+	}
+	job, err = m.StartRetestMode(c, "relay", "base", []string{key}, false, "merge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := awaitRetest(t, m, job.ID); got.State != "succeeded" {
+		t.Fatalf("merge retest: %+v", got)
+	}
+	merged, err := m.Results("relay", "")
+	if err != nil || merged.RunID != job.ID || len(merged.Results) != 2 {
+		t.Fatalf("merge did not retain old endpoint: %+v %v", merged, err)
+	}
+	byKey := map[string]model.Result{}
+	for _, row := range merged.Results {
+		byKey[row.Key()] = row
+	}
+	if byKey[rows[0].Key()].TCPMeanMs != 3 || !byKey[rows[0].Key()].MeasuredAt.After(oldTime) {
+		t.Fatal("measured endpoint was not refreshed")
+	}
+	if byKey[rows[1].Key()].MeasuredAt != oldTime || byKey[rows[1].Key()].TCPMeanMs != 20 {
+		t.Fatal("untested endpoint was changed or assigned a new measurement time")
+	}
+}

@@ -17,21 +17,29 @@ import (
 )
 
 type Summary struct {
-	ID             string                  `json:"id"`
-	ProfileID      string                  `json:"profileId"`
-	RunID          string                  `json:"runId"`
-	ConfigRevision int64                   `json:"configRevision"`
-	State          string                  `json:"state"`
-	StartedAt      time.Time               `json:"startedAt"`
-	FinishedAt     *time.Time              `json:"finishedAt,omitempty"`
-	LastSuccessAt  *time.Time              `json:"lastSuccessAt,omitempty"`
-	Total          int                     `json:"total"`
-	Passed         int                     `json:"passed"`
-	Failed         int                     `json:"failed"`
-	Cancelled      int                     `json:"cancelled"`
-	Unfinished     int                     `json:"unfinished"`
-	Diagnostics    *model.ProbeDiagnostics `json:"diagnostics,omitempty"`
-	Error          string                  `json:"error,omitempty"`
+	ID                   string                  `json:"id"`
+	ProfileID            string                  `json:"profileId"`
+	RunID                string                  `json:"runId"`
+	ConfigRevision       int64                   `json:"configRevision"`
+	State                string                  `json:"state"`
+	StartedAt            time.Time               `json:"startedAt"`
+	FinishedAt           *time.Time              `json:"finishedAt,omitempty"`
+	LastSuccessAt        *time.Time              `json:"lastSuccessAt,omitempty"`
+	Total                int                     `json:"total"`
+	Passed               int                     `json:"passed"`
+	Failed               int                     `json:"failed"`
+	Cancelled            int                     `json:"cancelled"`
+	Unfinished           int                     `json:"unfinished"`
+	Capability           string                  `json:"capability"`
+	TraceVerified        bool                    `json:"traceVerified"`
+	WSVerified           bool                    `json:"wsVerified"`
+	ProxyTrafficMeasured bool                    `json:"proxyTrafficMeasured"`
+	AvailabilityPercent  int                     `json:"availabilityPercent"`
+	OverallOffline       bool                    `json:"overallOffline"`
+	ConsecutiveFailures  int                     `json:"consecutiveFailures"`
+	Alert                string                  `json:"alert,omitempty"`
+	Diagnostics          *model.ProbeDiagnostics `json:"diagnostics,omitempty"`
+	Error                string                  `json:"error,omitempty"`
 }
 
 type Manager struct {
@@ -46,6 +54,9 @@ type Manager struct {
 	Maintenance *maintenance.Coordinator
 	Blocked     func() bool
 	Probe       optimizer.ProbeFunc
+	// PublishedCandidates, when set by the application, supplies the nodes from
+	// current subscription publications rather than the optimizer ranking.
+	PublishedCandidates func(profile string) ([]model.Candidate, error)
 }
 
 func Open(s *store.Store, j *jobs.Manager, coordinator *maintenance.Coordinator) (*Manager, error) {
@@ -77,6 +88,28 @@ func Open(s *store.Store, j *jobs.Manager, coordinator *maintenance.Coordinator)
 }
 
 func (m *Manager) persist() error { return m.store.WriteJSON("state/health.json", m.states) }
+
+func applyOutcome(state *Summary, now time.Time, minimumPercent, consecutiveLimit int) {
+	state.AvailabilityPercent = 0
+	if state.Total > 0 {
+		state.AvailabilityPercent = state.Passed * 100 / state.Total
+	}
+	state.OverallOffline = state.Passed == 0
+	state.State = "succeeded"
+	if state.AvailabilityPercent < minimumPercent {
+		state.State = "degraded"
+	}
+	if state.State == "succeeded" {
+		state.LastSuccessAt = &now
+		state.ConsecutiveFailures = 0
+		state.Alert = ""
+	} else {
+		state.ConsecutiveFailures++
+		if state.ConsecutiveFailures >= consecutiveLimit {
+			state.Alert = "health availability below configured threshold across consecutive runs"
+		}
+	}
+}
 
 func (m *Manager) States() map[string]Summary {
 	m.mu.Lock()
@@ -110,27 +143,49 @@ func (m *Manager) Start(c config.Config, profile string) (Summary, error) {
 	if !ok {
 		return Summary{}, errors.New("unknown profile")
 	}
-	snapshot, err := m.jobs.Results(profile, "")
-	if err != nil {
-		return Summary{}, err
-	}
 	settings := c.Health.Effective()
-	keys := []string{}
-	for _, result := range snapshot.Results {
-		keys = append(keys, result.Key())
-		if len(keys) >= settings.MaxEndpoints {
-			break
+	var candidates []model.Candidate
+	runID := ""
+	if m.PublishedCandidates != nil {
+		candidates, err = m.PublishedCandidates(profile)
+		if err != nil {
+			return Summary{}, err
+		}
+	} else {
+		// Snapshot fallback is compatibility behavior, not a claim that these
+		// endpoints are the nodes users actually receive from subscriptions.
+		snapshot, snapshotErr := m.jobs.Results(profile, "")
+		if snapshotErr != nil {
+			return Summary{}, snapshotErr
+		}
+		runID = snapshot.RunID
+		keys := []string{}
+		for _, result := range snapshot.Results {
+			keys = append(keys, result.Key())
+			if len(keys) >= settings.MaxEndpoints {
+				break
+			}
+		}
+		if len(keys) == 0 {
+			return Summary{}, errors.New("no saved endpoints for health check")
+		}
+		candidates, err = m.jobs.RetestCandidates(p, profile, snapshot.RunID, keys)
+		if err != nil {
+			return Summary{}, err
 		}
 	}
-	if len(keys) == 0 {
-		return Summary{}, errors.New("no saved endpoints for health check")
+	if len(candidates) > settings.MaxEndpoints {
+		candidates = candidates[:settings.MaxEndpoints]
 	}
-	candidates, err := m.jobs.RetestCandidates(p, profile, snapshot.RunID, keys)
-	if err != nil {
-		return Summary{}, err
+	if len(candidates) == 0 {
+		return Summary{}, errors.New("no published endpoints for health check")
 	}
 	previous, existed := m.states[profile]
-	state := Summary{ID: store.Secret()[:24], ProfileID: profile, RunID: snapshot.RunID, ConfigRevision: c.Revision, State: "running", StartedAt: time.Now().UTC(), Total: len(candidates), Unfinished: len(candidates), LastSuccessAt: previous.LastSuccessAt}
+	capability := "trace_endpoint_probe"
+	if m.PublishedCandidates != nil {
+		capability = "published_node_trace_probe"
+	}
+	state := Summary{ID: store.Secret()[:24], ProfileID: profile, RunID: runID, ConfigRevision: c.Revision, State: "running", StartedAt: time.Now().UTC(), Total: len(candidates), Unfinished: len(candidates), LastSuccessAt: previous.LastSuccessAt, Capability: capability, ConsecutiveFailures: previous.ConsecutiveFailures}
 	m.states[profile] = state
 	if err = m.persist(); err != nil {
 		if existed {
@@ -163,12 +218,10 @@ func (m *Manager) Start(c config.Config, profile string) (Summary, error) {
 		state.Passed, state.Failed, state.Cancelled = progress.Passed, progress.Failed, progress.Cancelled
 		state.Unfinished = state.Total - progress.Done
 		state.Diagnostics = progress.Diagnostics
+		state.TraceVerified = progress.Passed > 0
 		now := time.Now().UTC()
 		state.FinishedAt = &now
-		state.State = "succeeded"
-		if state.Passed != state.Total {
-			state.State = "degraded"
-		}
+		applyOutcome(&state, now, settings.MinimumAvailablePercent, settings.ConsecutiveFailures)
 		if probeErr != nil {
 			state.State = "failed"
 			state.Error = "health probe failed"
@@ -181,9 +234,8 @@ func (m *Manager) Start(c config.Config, profile string) (Summary, error) {
 			state.State = "timed_out"
 			state.Error = "health check time budget exhausted"
 		}
-		if state.State == "succeeded" {
-			state.LastSuccessAt = &now
-		}
+		// Keep an all-offline result protective: no automatic fallback or
+		// reoptimization is performed from a zero-availability observation.
 		m.states[profile] = state
 		if err := m.persist(); err != nil {
 			state.State = "failed"

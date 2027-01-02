@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -19,6 +20,7 @@ import (
 	"github.com/liyw0205/edgepick/internal/health"
 	"github.com/liyw0205/edgepick/internal/jobs"
 	"github.com/liyw0205/edgepick/internal/maintenance"
+	"github.com/liyw0205/edgepick/internal/model"
 	"github.com/liyw0205/edgepick/internal/restart"
 	"github.com/liyw0205/edgepick/internal/retention"
 	"github.com/liyw0205/edgepick/internal/risk"
@@ -153,6 +155,48 @@ func open(dir, version string, runScheduler bool, shellPort int, shellBind strin
 		return nil, err
 	}
 	a.Health.Blocked = a.Maintenance
+	a.Health.PublishedCandidates = func(profile string) ([]model.Candidate, error) {
+		seen := map[string]bool{}
+		var candidates []model.Candidate
+		for _, item := range a.Subscriptions.List() {
+			includesProfile := false
+			for _, id := range item.ProfileIDs {
+				if id == profile {
+					includesProfile = true
+					break
+				}
+			}
+			if !includesProfile || item.CurrentRevision == "" {
+				continue
+			}
+			nodes, _, err := a.Subscriptions.Nodes(item.ID)
+			if err != nil {
+				return nil, fmt.Errorf("read current subscription nodes: %w", err)
+			}
+			for _, node := range nodes {
+				if node.Source != profile {
+					continue
+				}
+				ip, err := netip.ParseAddr(node.Address)
+				if err != nil || node.Port < 1 || node.Port > 65535 {
+					return nil, errors.New("invalid endpoint in current subscription publication")
+				}
+				scheme := "http"
+				if node.TLS {
+					scheme = "https"
+				}
+				candidate := model.Candidate{IP: ip, Port: node.Port, Scheme: scheme, SourceIDs: []string{profile}}
+				if !seen[candidate.Key()] {
+					seen[candidate.Key()] = true
+					candidates = append(candidates, candidate)
+				}
+			}
+		}
+		if len(candidates) == 0 {
+			return nil, errors.New("no current published subscription endpoints for this profile")
+		}
+		return candidates, nil
+	}
 	a.Risk, err = risk.Open(s, a.Jobs, &a.Coordinator)
 	if err != nil {
 		a.Health.Close()
@@ -167,6 +211,7 @@ func open(dir, version string, runScheduler bool, shellPort int, shellBind strin
 		return nil
 	}
 	a.Jobs.OnPublish = func(ctx context.Context, c config.Config, profile string, report func([]jobs.PublicationItem) error) ([]jobs.PublicationItem, error) {
+		ctx = subscription.WithVerificationRound(ctx)
 		items := []jobs.PublicationItem{}
 		for _, sub := range a.Subscriptions.List() {
 			for _, p := range sub.ProfileIDs {
@@ -257,6 +302,11 @@ func (a *App) PublicConfig() map[string]any {
 	c := a.Config()
 	configured := c.Edgetunnel.UUID != ""
 	c.Edgetunnel.UUID = ""
+	targetUUIDs := make(map[string]bool, len(c.Targets))
+	for i := range c.Targets {
+		targetUUIDs[c.Targets[i].ID] = c.Targets[i].UUID != ""
+		c.Targets[i].UUID = ""
+	}
 	for i := range c.Sources {
 		c.Sources[i].Content = ""
 	}
@@ -264,6 +314,14 @@ func (a *App) PublicConfig() map[string]any {
 	var out map[string]any
 	_ = json.Unmarshal(b, &out)
 	out["uuidConfigured"] = configured
+	if targets, ok := out["targets"].([]any); ok {
+		for _, value := range targets {
+			if item, ok := value.(map[string]any); ok {
+				id, _ := item["id"].(string)
+				item["uuidConfigured"] = targetUUIDs[id]
+			}
+		}
+	}
 	return out
 }
 
@@ -310,6 +368,27 @@ func (a *App) PatchConfig(patch map[string]any) (config.Config, bool, error) {
 			}
 		}
 	}
+	if incoming, ok := patch["targets"].([]any); ok {
+		stored := make(map[string]string, len(a.config.Targets))
+		for _, target := range a.config.Targets {
+			stored[target.ID] = target.UUID
+		}
+		for _, value := range incoming {
+			item, ok := value.(map[string]any)
+			if !ok {
+				continue
+			}
+			id, _ := item["id"].(string)
+			clear, _ := item["clearUUID"].(bool)
+			delete(item, "clearUUID")
+			configured, _ := item["uuidConfigured"].(bool)
+			delete(item, "uuidConfigured")
+			uuid, present := item["uuid"].(string)
+			if !clear && stored[id] != "" && (!present || uuid == "" && configured) {
+				item["uuid"] = stored[id]
+			}
+		}
+	}
 	b, _ := json.Marshal(a.config)
 	var current map[string]any
 	_ = json.Unmarshal(b, &current)
@@ -324,12 +403,22 @@ func (a *App) PatchConfig(patch map[string]any) (config.Config, bool, error) {
 	if err = decoder.Decode(&next); err != nil {
 		return config.Config{}, false, err
 	}
+	next = config.NormalizeConfigTargets(next)
 	next.Revision = a.config.Revision + 1
 	if a.ShellMode && next.Server != a.ListeningServer {
 		return config.Config{}, false, errors.New("请从应用控制台修改监听端口")
 	}
 	if err = next.Validate(); err != nil {
 		return config.Config{}, false, err
+	}
+	validTargets := make(map[string]bool, len(next.Targets))
+	for _, target := range next.Targets {
+		validTargets[target.ID] = true
+	}
+	for _, item := range a.Subscriptions.List() {
+		if item.TargetID != "" && !validTargets[item.TargetID] {
+			return config.Config{}, false, errors.New("cannot remove a connection target used by a subscription")
+		}
 	}
 	changed := next.Server.Bind != a.config.Server.Bind || next.Server.Port != a.config.Server.Port
 	restart := next.Server.Bind != a.ListeningServer.Bind || next.Server.Port != a.ListeningServer.Port

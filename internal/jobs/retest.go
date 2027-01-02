@@ -6,6 +6,7 @@ import (
 
 	"github.com/liyw0205/edgepick/internal/config"
 	"github.com/liyw0205/edgepick/internal/model"
+	"github.com/liyw0205/edgepick/internal/optimizer"
 )
 
 func (m *Manager) retestCandidates(profile config.Profile, profileID, runID string, keys []string) ([]model.Candidate, error) {
@@ -43,4 +44,21 @@ func (m *Manager) retestCandidates(profile config.Profile, profileID, runID stri
 // RetestCandidates validates a fixed historical endpoint set for lightweight checks.
 func (m *Manager) RetestCandidates(profile config.Profile, profileID, runID string, keys []string) ([]model.Candidate, error) {
 	return m.retestCandidates(profile, profileID, runID, keys)
+}
+
+// mergeRetestResults replaces freshly measured endpoints while retaining all
+// other results and their original measurement timestamps.
+func mergeRetestResults(old, fresh []model.Result, metric string, limit, perRegion int) []model.Result {
+	byKey := make(map[string]model.Result, len(old)+len(fresh))
+	for _, result := range old {
+		byKey[result.Key()] = result
+	}
+	for _, result := range fresh {
+		byKey[result.Key()] = result
+	}
+	merged := make([]model.Result, 0, len(byKey))
+	for _, result := range byKey {
+		merged = append(merged, result)
+	}
+	return optimizer.Rank(merged, metric, limit, perRegion)
 }

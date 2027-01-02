@@ -27,6 +27,7 @@ var ErrBusy = errors.New("another optimization is running")
 type Job struct {
 	ID                   string                `json:"id"`
 	OriginRunID          string                `json:"originRunId,omitempty"`
+	RetestMode           string                `json:"retestMode,omitempty"`
 	ResumedFromJobID     string                `json:"resumedFromJobId,omitempty"`
 	DownloadResumeUntil  *time.Time            `json:"downloadResumeUntil,omitempty"`
 	ProfileID            string                `json:"profileId"`
@@ -174,18 +175,31 @@ func (m *Manager) Start(c config.Config, profile string, publish ...bool) (Job, 
 	return m.StartKey(c, profile, p, "")
 }
 func (m *Manager) StartKey(c config.Config, profile string, publish bool, key string) (Job, error) {
-	return m.start(c, profile, publish, key, "", nil, "")
+	return m.start(c, profile, publish, key, "", nil, "", "")
 }
 
 // StartRetest uses only endpoints from an immutable saved snapshot.
 func (m *Manager) StartRetest(c config.Config, profile, runID string, endpoints []string, publish bool) (Job, error) {
+	return m.StartRetestMode(c, profile, runID, endpoints, publish, "replace")
+}
+
+// StartRetestMode verifies a fixed historical selection and applies the result
+// using only (keep current pointer), merge (merge into the current snapshot),
+// or replace (legacy behavior).
+func (m *Manager) StartRetestMode(c config.Config, profile, runID string, endpoints []string, publish bool, mode string) (Job, error) {
 	if runID == "" || len(endpoints) == 0 || len(endpoints) > 1000 {
 		return Job{}, errors.New("retest requires a saved run and between 1 and 1000 endpoints")
 	}
-	return m.start(c, profile, publish, "", runID, endpoints, "")
+	if mode != "only" && mode != "merge" && mode != "replace" {
+		return Job{}, errors.New("invalid retest mode")
+	}
+	if mode == "only" && publish {
+		return Job{}, errors.New("only retest cannot publish subscriptions")
+	}
+	return m.start(c, profile, publish, "", runID, endpoints, "", mode)
 }
 
-func (m *Manager) start(c config.Config, profile string, publish bool, key, origin string, endpoints []string, resumeID string) (Job, error) {
+func (m *Manager) start(c config.Config, profile string, publish bool, key, origin string, endpoints []string, resumeID, retestMode string) (Job, error) {
 	release, err := m.Maintenance.Work()
 	if err != nil {
 		return Job{}, err
@@ -258,6 +272,7 @@ func (m *Manager) start(c config.Config, profile string, publish bool, key, orig
 	j := Job{ID: time.Now().UTC().Format("20060102T150405") + "-" + store.Secret()[:12], ProfileID: profile, State: "running", Stage: "fetch", ConfigRevision: c.Revision, StartedAt: time.Now().UTC(), Warnings: []string{}, SourceReports: []model.SourceReport{}}
 	j.PublishSubscriptions = publish
 	j.OriginRunID = origin
+	j.RetestMode = retestMode
 	if origin != "" {
 		j.Stage = "probe"
 	}
@@ -483,6 +498,12 @@ func (m *Manager) run(ctx context.Context, c config.Config, j Job, candidates []
 		m.finish(j.ID, err, 0)
 		return
 	}
+	measuredAt := time.Now().UTC()
+	for i := range results {
+		if results[i].MeasuredAt.IsZero() {
+			results[i].MeasuredAt = measuredAt
+		}
+	}
 	results = optimizer.Filter(results, p, options.SortMetric)
 	m.edit(j.ID, func(job *Job) { job.Counts.QualityFiltered = job.Counts.ProbePassed - len(results) })
 	finishedProbe, _ := m.Get(j.ID)
@@ -532,12 +553,26 @@ func (m *Manager) complete(ctx context.Context, c config.Config, j Job, snapshot
 		m.finish(j.ID, ctx.Err(), 0)
 		return
 	}
+	if j.OriginRunID != "" && j.RetestMode == "merge" {
+		current, loadErr := m.Results(j.ProfileID, "")
+		if loadErr != nil {
+			m.finish(j.ID, errors.New("cannot merge retest: current results are unavailable"), 0)
+			return
+		}
+		var old []model.Result
+		if loadErr = m.store.ReadJSON(filepath.Join("results", j.ProfileID, current.RunID, "publication-candidates.json"), &old); loadErr != nil {
+			old = current.Results
+		}
+		results = mergeRetestResults(old, results, options.SortMetric, options.TopN, options.PerRegionLimit)
+		publicationCandidates = mergeRetestResults(old, publicationCandidates, options.SortMetric, 1000, 0)
+	}
 	m.edit(j.ID, func(job *Job) { job.Stage = "publish" })
 	for i := range results {
 		results[i].Region = region.Name(results[i].Colo)
 		results[i].Source = j.ProfileID
 	}
 	snapshot.Results, snapshot.FinishedAt = results, time.Now().UTC()
+	snapshot.Total = len(results)
 	snapshot.SortMetric = options.SortMetric
 	snapshot.OriginRunID = j.OriginRunID
 	if options.Download.Enabled {
@@ -547,6 +582,22 @@ func (m *Manager) complete(ctx context.Context, c config.Config, j Job, snapshot
 	snapshot.Download = downloadReport
 	finishedProbe, _ := m.Get(j.ID)
 	snapshot.Counts, snapshot.Diagnostics = finishedProbe.Counts, finishedProbe.Progress.Diagnostics
+	if j.OriginRunID != "" && j.RetestMode == "only" {
+		if err = ctx.Err(); err == nil {
+			err = m.store.WriteJSON(filepath.Join("results", j.ProfileID, j.ID, "snapshot.json"), snapshot)
+		}
+		if err != nil {
+			m.finish(j.ID, err, 0)
+			return
+		}
+		m.edit(j.ID, func(job *Job) {
+			job.ResultsSaved = true
+			job.DownloadResumeUntil = nil
+		})
+		_ = m.store.Remove(downloadCheckpointPath(j.ID))
+		m.finish(j.ID, nil, len(results))
+		return
+	}
 	if err = m.store.WriteJSON(filepath.Join("results", j.ProfileID, j.ID, "publication-candidates.json"), publicationCandidates); err != nil {
 		m.finish(j.ID, err, 0)
 		return

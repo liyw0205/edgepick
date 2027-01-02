@@ -56,7 +56,7 @@ export default async function updateExperience(page, { scenario = 'cache', width
       check(data.checks.length === 1, 'Duplicate login checks');
       await absent('historical optimization error');
       await nav('设置'); await view.getByLabel('HOST', { exact: true }).fill('unsaved.example.com');
-      await view.clock.fastForward(3601000); await view.clock.runFor(16000); await view.waitForTimeout(150);
+      await view.clock.fastForward(3601000); await view.clock.runFor(20000); await view.waitForTimeout(500);
       check(data.checks.length === 2, 'Automatic interval did not check once: '+data.checks.length);
       check(await view.getByLabel('HOST', { exact: true }).inputValue() === 'unsaved.example.com', 'Auto check discarded form');
       await nav('程序更新'); await view.getByRole('button', { name: '版本列表', exact: true }).click();
@@ -89,11 +89,13 @@ export default async function updateExperience(page, { scenario = 'cache', width
       await sources.getByTitle('关闭', { exact: true }).click();
       await absent(historical.error); check(await view.locator('.update-download').count() === 0, 'Historical progress remained');
       await nav('日志'); await view.getByText(historical.error, { exact: true }).waitFor();
-      await view.getByRole('button', { name: '查看结果' }).click();
+      await view.locator('.log-row').filter({ hasText: historical.error }).getByRole('button', { name: '查看结果' }).click();
       check((await view.getByRole('dialog', { name: '日志详情' }).innerText()).includes('"phase": "failed"'), 'Missing raw result JSON');
       await view.getByRole('dialog', { name: '日志详情' }).getByTitle('关闭', { exact: true }).click();
-      await view.getByLabel('日志分类').selectOption('jobs'); await view.getByText('historical optimization error', { exact: true }).waitFor();
-      await view.getByLabel('日志分类').selectOption('schedules'); await view.getByText('historical schedule error', { exact: true }).waitFor();
+      await view.getByLabel('程序更新').uncheck(); await view.getByLabel('定时任务').uncheck();
+      await view.getByText('historical optimization error', { exact: true }).waitFor();
+      await view.getByLabel('优选任务').uncheck(); await view.getByLabel('定时任务').check();
+      await view.getByText('historical schedule error', { exact: true }).waitFor();
       await screenshot('logs');
       await nav('程序更新'); check(await view.locator('.toast.alert').count() === 0, 'Historical result replayed toast');
       data.checkMode = 'ok'; await view.getByRole('button', { name: '检查更新', exact: true }).click(); await enabled(install);

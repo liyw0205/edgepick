@@ -38,6 +38,7 @@ export default async function subscriptionClients(page, { width = 390, baseURL =
     if (path === 'config') return send({ revision: 1, update: { channel: 'auto' }, optimization: { activeProfile: 'official' } });
     if (path === 'jobs') return send({ items: [] });
     if (path === 'subscriptions') return send({ items: [{ id: 'official', name, profileIds: ['official'], family: 'dual', scheme: 'all', nodeLimit: 50, nodeCount: 11, currentRevision: 'published', revision: 2 }] });
+    if (path === 'subscriptions/official/publications') return send({ items: [] });
     if (path === 'subscriptions/official/links') return send({ links });
     if (path === 'subscriptions/official/publication') return send({ id: 'published', sources: [] });
     if (path === 'clients') return send({ items: clients });

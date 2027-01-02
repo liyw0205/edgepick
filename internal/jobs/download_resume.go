@@ -32,7 +32,7 @@ func downloadCheckpointPath(id string) string {
 
 // StartDownloadResume reuses verified latency results, never source sampling or probing.
 func (m *Manager) StartDownloadResume(c config.Config, profile, jobID string, publish bool) (Job, error) {
-	return m.start(c, profile, publish, "", "", nil, jobID)
+	return m.start(c, profile, publish, "", "", nil, jobID, "")
 }
 
 func (m *Manager) loadDownloadCheckpoint(id, profile string) (*downloadCheckpoint, error) {

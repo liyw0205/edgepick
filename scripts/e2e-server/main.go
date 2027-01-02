@@ -105,6 +105,21 @@ func run() error {
 		return err
 	}
 	defer a.Close()
+	// Keep real-flow optimization tests deterministic and offline by routing
+	// download probes through the local TLS fixture below.
+	c := a.Config()
+	c.Optimization.Download.URL = "https://example.com/__down?mode=ok"
+	data, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	var configPatch map[string]any
+	if err = json.Unmarshal(data, &configPatch); err != nil {
+		return err
+	}
+	if _, _, err = a.PatchConfig(configPatch); err != nil {
+		return err
+	}
 	a.Jobs.Fetcher.Client = &http.Client{Transport: fixtureTransport{calls: &sourceCalls}, Timeout: time.Second}
 	a.Jobs.Families = func() (bool, bool) { return true, true }
 	pool := x509.NewCertPool()

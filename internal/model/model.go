@@ -30,6 +30,7 @@ type Sample struct {
 }
 type Result struct {
 	Candidate
+	MeasuredAt       time.Time            `json:"measuredAt,omitempty"`
 	Diagnostics      *SampleDiagnostics   `json:"diagnostics,omitempty"`
 	Download         *DownloadMeasurement `json:"download,omitempty"`
 	Samples          []Sample             `json:"samples"`

@@ -89,12 +89,91 @@ func (s *Server) subscriptionAPI(w http.ResponseWriter, r *http.Request) bool {
 		}
 		return true
 	}
+	if len(parts) == 2 && parts[1] == "publications" && r.Method == "GET" {
+		items, err := s.App.Subscriptions.ListPublications(id)
+		if err != nil {
+			fail(w, 404, "subscription", err.Error())
+		} else {
+			respond(w, 200, map[string]any{"items": items})
+		}
+		return true
+	}
+	if len(parts) == 2 && parts[1] == "preview" && r.Method == "POST" {
+		if r.ContentLength != 0 && !decode(w, r, &struct{}{}) {
+			return true
+		}
+		preview, err := s.App.Subscriptions.PreviewPublication(s.App.Config(), id)
+		if err != nil {
+			fail(w, 422, "preview", err.Error())
+		} else {
+			// Preview identity and metrics are returned to the browser, never target
+			// UUID credentials. The confirmation round-trip needs only its basis.
+			for i := range preview.Nodes {
+				preview.Nodes[i].UUID = ""
+			}
+			for i := range preview.Additions {
+				preview.Additions[i].UUID = ""
+			}
+			for i := range preview.Removals {
+				preview.Removals[i].UUID = ""
+			}
+			respond(w, 200, preview)
+		}
+		return true
+	}
+	if len(parts) == 4 && parts[1] == "publications" && r.Method == "POST" {
+		revision, action := parts[2], parts[3]
+		switch action {
+		case "pin":
+			var body struct {
+				Pinned bool `json:"pinned"`
+			}
+			if !decode(w, r, &body) {
+				return true
+			}
+			if err := s.App.Subscriptions.PinPublication(id, revision, body.Pinned); err != nil {
+				fail(w, 422, "publication", err.Error())
+			} else {
+				respond(w, 200, map[string]bool{"ok": true})
+			}
+			return true
+		case "rollback":
+			item, err := s.App.Subscriptions.RollbackPublication(id, revision)
+			if err != nil {
+				fail(w, 422, "publication", err.Error())
+			} else {
+				respond(w, 200, item)
+			}
+			return true
+		}
+	}
+	if len(parts) == 3 && parts[1] == "publications" && r.Method == "DELETE" {
+		if err := s.history.DeletePublication(id, parts[2]); err != nil {
+			fail(w, 422, "publication", err.Error())
+		} else {
+			respond(w, 200, map[string]bool{"ok": true})
+		}
+		return true
+	}
 	if len(parts) == 2 && parts[1] == "nodes" && r.Method == "GET" {
 		items, revision, err := s.App.Subscriptions.Nodes(id)
 		if err != nil {
 			fail(w, 404, "subscription", err.Error())
 		} else {
 			respond(w, 200, map[string]any{"items": items, "revision": revision})
+		}
+		return true
+	}
+	if len(parts) == 2 && parts[1] == "progress" && r.Method == "GET" {
+		active, report := s.App.Subscriptions.Progress(id)
+		respond(w, 200, map[string]any{"active": active, "report": report})
+		return true
+	}
+	if len(parts) == 2 && parts[1] == "cancel" && r.Method == "POST" {
+		if s.App.Subscriptions.Cancel(id) {
+			respond(w, 200, map[string]bool{"ok": true})
+		} else {
+			fail(w, 409, "subscription", "no active generation to cancel")
 		}
 		return true
 	}
@@ -129,7 +208,19 @@ func (s *Server) subscriptionAPI(w http.ResponseWriter, r *http.Request) bool {
 	}
 	switch parts[1] {
 	case "generate":
-		item, err := s.App.Subscriptions.Generate(r.Context(), s.App.Config(), id)
+		var body struct {
+			ForceVerify bool                  `json:"forceVerify"`
+			ConfirmDrop bool                  `json:"confirmDrop"`
+			Preview     *subscription.Preview `json:"preview,omitempty"`
+		}
+		if r.ContentLength != 0 && !decode(w, r, &body) {
+			return true
+		}
+		if body.ConfirmDrop && (body.Preview == nil || !s.App.Subscriptions.PreviewCurrent(s.App.Config(), id, *body.Preview)) {
+			fail(w, 409, "preview_stale", "preview is stale; preview the current saved results again")
+			return true
+		}
+		item, err := s.App.Subscriptions.GenerateFromSavedWithConfirmation(r.Context(), s.App.Config(), id, body.ForceVerify, body.ConfirmDrop)
 		if err != nil {
 			respond(w, 422, map[string]any{"error": map[string]string{"code": "subscription", "message": err.Error()}, "report": item.GenerationReport})
 		} else {

@@ -2,7 +2,7 @@
 
 Cloudflare 官方与中转 IP 优选、订阅生成和跨平台管理工具。
 
-当前为 **v0.1.0-rc.34 候选版本**。安装、更新、卸载的常用命令直接见 [项目 README](../README.md)，本文提供详细配置和运行说明。发行包和校验文件由版本标签工作流打包发布，见 [发行版下载](https://github.com/liyw0205/edgepick/releases)。安装候选版需明确指定版本。
+当前为 **v0.1.0 正式版本源码**。安装、更新、卸载的常用命令直接见 [项目 README](../README.md)，本文提供详细配置和运行说明。发行包和校验文件由本地打包流程生成，见 [发行版下载](https://github.com/liyw0205/edgepick/releases)。
 
 - Go 单文件程序，内嵌适配手机和电脑的网页管理界面，同时提供彩色终端菜单。
 - 默认端口 **19199**，可配置；Linux 数据按系统/用户环境保存，不跟随工作目录或二进制位置。其他平台暂保留工作目录的 `.cfip/`。
@@ -23,7 +23,7 @@ Linux 以 root 执行时默认安装到 `/usr/local/bin`，数据保存到 `/var
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.sh -o edgepick-install.sh
-sh edgepick-install.sh --version v0.1.0-rc.34 --start
+sh edgepick-install.sh --version v0.1.0 --start
 edgepick --version
 ```
 
@@ -31,7 +31,7 @@ edgepick --version
 
 ```powershell
 Invoke-WebRequest https://raw.githubusercontent.com/liyw0205/edgepick/main/scripts/install.ps1 -OutFile edgepick-install.ps1
-./edgepick-install.ps1 -Version v0.1.0-rc.34 -Start
+./edgepick-install.ps1 -Version v0.1.0 -Start
 edgepick.exe --version
 ```
 
@@ -78,7 +78,7 @@ edgepick start
 ./bin/edgepick update check
 ./bin/edgepick update sources
 ./bin/edgepick update test --source gh-proxy
-./bin/edgepick update install --version v0.1.0-rc.34 --source gh-proxy
+./bin/edgepick update install --version v0.1.0 --source gh-proxy
 ./bin/edgepick stop
 ```
 
@@ -126,7 +126,11 @@ edgepick start
 
 订阅配置支持“最低有效节点数”(`minimumNodes`) 和“结果最大年龄”(`maxResultAgeHours`)，默认均为 0，分别表示不增加最低数量门槛和不限制年龄。最低节点数不能超过保留节点数；年龄按每个所选 profile 的快照完成时间检查，启用策略后缺少时间的旧快照也会被拒绝。WS 校验完成后再次核对年龄，且在筛选、WS 校验、按 IP 和协议组合去重和数量限制之后检查最低节点数。门槛不满足时保留已发布的文件和订阅链接。
 
-“已发布版本检查”从当前出版物读取实际候选、筛除、WS 通过/尝试和节点数量，刷新页面后仍可查看；“本次发布检查”显示当前操作的成功或失败报告，切订阅或刷新页面后清除。优选任务触发的逐订阅发布报告同时保存在任务历史中。配置备份保留三项质量策略，但不包含探测报告或发布内容。
+“发布前校验 HOST WebSocket”默认关闭。开启后，优选结束自动发布时始终按排名分批重新握手，凑够节点后不再开启下一批。手动“从已保存 IP 生成”可复用相同 IP、端口、协议、HOST、有效 SNI、WS 路径和 UUID 的结果。成功缓存 10 分钟、失败缓存 1 分钟，内存最多保留 2048 条，配置修订号变化或服务重启后失效。握手只验证 WebSocket 升级，不证明 UUID 认证或完整代理链路可用。
+
+缓存期间网络状态可能变化。需要实时检查时，点击“重新校验并发布”，或运行 `edgepick subscriptions generate ID --force-verify`。强制选项仅对本次生效，即使默认校验关闭也会执行握手；校验后节点数未达到发布门槛时保留上一版。
+
+“已发布版本检查”从当前出版物读取实际候选、筛除、WS 通过/尝试、缓存命中数和节点数量，刷新页面后仍可查看；“本次发布检查”显示当前操作的成功或失败报告，切订阅或刷新页面后清除。WS 通过/尝试和命中缓存均计入校验数量，探测统计只记录实际网络握手。优选任务触发的逐订阅发布报告同时保存在任务历史中。配置备份保留三项质量策略，但不包含探测报告、发布内容或内存中的 WS 缓存。
 
 “程序更新”提供版本列表、中文发行说明和“下载源”窗口，并显示当前版本、目标版本、运行平台及对应安装包。版本信息始终通过 GitHub 直连获取，加速源仅用于发行包及 SHA-256 校验文件的下载。网页记忆当前浏览器选择的版本和下载源；首次默认 GitHub 直连。支持单项与批量测速，先直连获取所选版本元数据，再对当前平台发行包发出 HEAD 请求测响应延迟，不下载文件；每个源连同版本解析最多 10000ms，最多三个并发。网页安装明确使用选定来源，不自动切换。旧配置中的下载源不再生效，更新通道和检测间隔保存在当前数据目录的 `config.json`。
 

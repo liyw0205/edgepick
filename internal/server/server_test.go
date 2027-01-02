@@ -190,6 +190,77 @@ func TestAuthenticationAndConfigurationFlow(t *testing.T) {
 	}
 }
 
+func TestSubscriptionGenerateCachedAndFresh(t *testing.T) {
+	a, err := app.OpenIdle(t.TempDir(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	_, _, err = a.PatchConfig(map[string]any{"revision": float64(1), "edgetunnel": map[string]any{
+		"host": "example.test", "uuid": "12345678-1234-4234-8234-123456789abc",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Subscriptions.Results = func(string, string) (model.Snapshot, error) {
+		return model.Snapshot{RunID: "saved", SortMetric: "tcpMeanMs", Results: []model.Result{{
+			Candidate: model.Candidate{IP: netip.MustParseAddr("192.0.2.1"), Port: 443, Scheme: "https"}, TraceVerified: true,
+		}}}, nil
+	}
+	calls, offline := 0, false
+	a.Subscriptions.Verify = func(context.Context, model.Candidate, config.Optimization, config.Edgetunnel) error {
+		calls++
+		if offline {
+			return io.ErrUnexpectedEOF
+		}
+		return nil
+	}
+	h := New(a, nil)
+	generate := func(body string, status, wantCalls, hits int) {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/api/subscriptions/official/generate", strings.NewReader(body))
+		r.RemoteAddr = "127.0.0.1:1234"
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-EdgePick-Control", a.ControlKey)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		var result struct{ GenerationReport, Report *model.PublicationDiagnostics }
+		if w.Code != status || calls != wantCalls || json.Unmarshal(w.Body.Bytes(), &result) != nil {
+			t.Fatalf("status=%d calls=%d, want %d/%d", w.Code, calls, status, wantCalls)
+		}
+		if status == 400 {
+			return
+		}
+		d := result.GenerationReport
+		if status == 422 {
+			d = result.Report
+		}
+		if d == nil || d.WSCached != hits || (d.Diagnostics != nil && d.Diagnostics.Attempts != d.WSAttempted-hits) {
+			t.Fatalf("unexpected check counts: %+v", d)
+		}
+	}
+	const force = `{"forceVerify":true}`
+	generate("", 200, 0, 0)
+	generate(force, 200, 1, 0)
+	generate("", 200, 1, 0)
+	if _, _, err = a.PatchConfig(map[string]any{"revision": float64(2), "optimization": map[string]any{"verifyWsBeforePublish": true}}); err != nil {
+		t.Fatal(err)
+	}
+	generate("", 200, 2, 0)
+	generate(`{"forceVerify":false}`, 200, 2, 1)
+	before := a.Subscriptions.List()[0].CurrentRevision
+	offline = true
+	generate(force, 422, 3, 0)
+	generate("", 422, 3, 1)
+	generate(`{"forceVerify":"invalid"}`, 400, 3, 0)
+	if a.Subscriptions.List()[0].CurrentRevision != before {
+		t.Fatal("failed checks changed the publication")
+	}
+	offline = false
+	generate(force, 200, 4, 0)
+	generate("", 200, 4, 1)
+}
+
 func TestSubscriptionProtocolRoutes(t *testing.T) {
 	a, err := app.Open(t.TempDir(), "test")
 	if err != nil {
