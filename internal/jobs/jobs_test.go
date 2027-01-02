@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/liyw0205/edgepick/internal/config"
 	"github.com/liyw0205/edgepick/internal/model"
+	"github.com/liyw0205/edgepick/internal/optimizer"
 	"github.com/liyw0205/edgepick/internal/store"
 )
 
@@ -99,6 +101,90 @@ func TestTaskSnapshotsConflictsAndFailurePreservation(t *testing.T) {
 	}
 	if _, err = m.Results("relay", "../../auth"); err == nil {
 		t.Fatal("unsafe snapshot path accepted")
+	}
+}
+
+func TestCandidateHistoryIsProfileScopedAndReprobed(t *testing.T) {
+	s, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	m, err := Open(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	m.Families = func() (bool, bool) { return true, true }
+	c := config.Default()
+	c.Optimization.Download.Enabled = false
+	c.Optimization.NetworkID = "home"
+	c.Sources = []config.Source{{ID: "local", Name: "Local", Kind: "text", Content: "192.0.2.1:443", Enabled: true}}
+	p := c.Profiles["relay"]
+	p.SourceIDs = []string{"local"}
+	c.Profiles["relay"] = p
+	var firstProbe, secondProbe atomic.Int32
+	m.Probe = func(_ context.Context, candidate model.Candidate, _ config.Optimization) (model.Result, error) {
+		if candidate.IP.String() == "192.0.2.1" {
+			firstProbe.Add(1)
+		}
+		return model.Result{Candidate: candidate, TCPMeanMs: float64(candidate.Port), TraceVerified: true, Colo: "HKG"}, nil
+	}
+	wait := func(id string) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			job, _ := m.Get(id)
+			if job.State != "running" {
+				if job.State != "succeeded" {
+					t.Fatalf("job failed: %+v", job)
+				}
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+		t.Fatal("job timed out")
+	}
+	j, err := m.Start(c, "relay")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait(j.ID)
+	c.Sources[0].Content = "192.0.2.2:443"
+	m.Probe = func(_ context.Context, candidate model.Candidate, _ config.Optimization) (model.Result, error) {
+		if candidate.IP.String() == "192.0.2.1" {
+			secondProbe.Add(1)
+		}
+		return model.Result{Candidate: candidate, TCPMeanMs: float64(candidate.Port), TraceVerified: true, Colo: "HKG"}, nil
+	}
+	j, err = m.Start(c, "relay")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait(j.ID)
+	if secondProbe.Load() != 1 {
+		t.Fatalf("historical candidate not re-probed exactly once: %d", secondProbe.Load())
+	}
+	if candidateHistoryNamespace("home", "relay") == candidateHistoryNamespace("work", "relay") || candidateHistoryNamespace("home", "relay") == candidateHistoryNamespace("home", "official") {
+		t.Fatal("history namespaces are not isolated")
+	}
+	if firstProbe.Load() != 1 {
+		t.Fatalf("unexpected initial probe count: %d", firstProbe.Load())
+	}
+}
+
+func TestEmptyNetworkSelectionDisablesCandidateHistory(t *testing.T) {
+	if c := config.Default(); c.Optimization.NetworkID != "" {
+		t.Fatalf("legacy default must disable history, got %q", c.Optimization.NetworkID)
+	}
+	if candidateHistoryEnabled("") || !candidateHistoryEnabled("home") {
+		t.Fatal("history enablement must require explicit selection")
+	}
+	p := optimizer.NewHistoryPool(10, time.Hour)
+	candidate := model.Candidate{IP: netip.MustParseAddr("192.0.2.1"), Port: 443, Scheme: "https"}
+	p.Add(candidateHistoryNamespace("", "relay"), []model.Candidate{candidate}, time.Now())
+	if got := p.Candidates(candidateHistoryNamespace("home", "relay"), time.Now()); len(got) != 0 {
+		t.Fatal("history leaked across network namespace")
 	}
 }
 

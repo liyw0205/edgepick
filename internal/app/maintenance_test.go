@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/netip"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -76,6 +77,75 @@ func TestHealthCandidatesComeFromCurrentPublishedSubscription(t *testing.T) {
 	candidates, err := a.Health.PublishedCandidates("official")
 	if err != nil || len(candidates) != 1 || candidates[0].IP.String() != "192.0.2.44" || candidates[0].Scheme != "https" {
 		t.Fatalf("health did not use published endpoints: %+v %v", candidates, err)
+	}
+}
+
+func TestHealthFallbackExcludesFailedPublishedEndpoints(t *testing.T) {
+	a, err := OpenIdle(t.TempDir(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	c := a.Config()
+	c.Edgetunnel.Host = "worker.example.test"
+	c.Edgetunnel.UUID = "00000000-0000-4000-8000-000000000001"
+	c.Health = config.HealthOptions{MaxEndpoints: 3, TimeoutSeconds: 5, MinimumAvailablePercent: 100, ConsecutiveFailures: 1, FallbackEnabled: true}
+	b, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var patch map[string]any
+	if err = json.Unmarshal(b, &patch); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = a.PatchConfig(patch); err != nil {
+		t.Fatal(err)
+	}
+	c = a.Config()
+	snapshot := model.Snapshot{RunID: "fallback-candidates", ProfileID: "official", FinishedAt: time.Now(), SortMetric: "tcpMeanMs"}
+	for index, rawIP := range []string{"192.0.2.1", "192.0.2.2", "192.0.2.3"} {
+		ip := netip.MustParseAddr(rawIP)
+		snapshot.Results = append(snapshot.Results, model.Result{Candidate: model.Candidate{IP: ip, Port: 443, Scheme: "https"}, TraceVerified: true, TCPMeanMs: float64(index + 1), Colo: "HKG"})
+	}
+	if err = a.Store.WriteJSON("results/official/"+snapshot.RunID+"/snapshot.json", snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if err = a.Store.WriteJSON("results/official/"+snapshot.RunID+"/publication-candidates.json", snapshot.Results); err != nil {
+		t.Fatal(err)
+	}
+	if err = a.Store.WriteJSON("state/official-current.json", map[string]string{"runId": snapshot.RunID}); err != nil {
+		t.Fatal(err)
+	}
+	a.Subscriptions.Verify = func(context.Context, model.Candidate, config.Optimization, config.Edgetunnel) error { return nil }
+	initial, err := a.Subscriptions.Generate(context.Background(), c, "official")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Health.Probe = func(_ context.Context, candidate model.Candidate, _ config.Optimization) (model.Result, error) {
+		if candidate.IP.String() == "192.0.2.2" {
+			return model.Result{}, errors.New("fixture endpoint unavailable")
+		}
+		return model.Result{Candidate: candidate, TraceVerified: true}, nil
+	}
+	if _, err = a.Health.Start(c, "official"); err != nil {
+		t.Fatal(err)
+	}
+	state := waitHealth(t, a)
+	if state.State != "degraded" || state.FallbackStatus != "callback_completed_recovery_unverified" || len(state.FailedEndpoints) != 1 || !strings.Contains(state.FailedEndpoints[0], "192.0.2.2") {
+		t.Fatalf("health fallback did not record the failed published endpoint: %+v", state)
+	}
+	current := a.Subscriptions.List()[0]
+	if current.CurrentRevision == initial.CurrentRevision {
+		t.Fatal("opt-in fallback did not publish a replacement subscription")
+	}
+	nodes, _, err := a.Subscriptions.Nodes("official")
+	if err != nil || len(nodes) != 2 {
+		t.Fatalf("fallback nodes = %d, err=%v", len(nodes), err)
+	}
+	for _, node := range nodes {
+		if node.Address == "192.0.2.2" {
+			t.Fatal("health fallback retained the endpoint that failed the completed check")
+		}
 	}
 }
 

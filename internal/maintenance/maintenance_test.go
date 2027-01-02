@@ -42,3 +42,31 @@ func TestWorkExcludesMaintenanceUntilAllUsersFinish(t *testing.T) {
 	}
 	release()
 }
+
+func TestWorkRepairRequiresMatchingExclusiveOwner(t *testing.T) {
+	var c Coordinator
+	if _, err := c.WorkRepair("health-repair"); err != ErrBusy {
+		t.Fatal("repair work entered without its exclusive lease")
+	}
+	finish, err := c.Start("health-repair")
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := c.WorkRepair("health-repair")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Start("cleanup"); err != ErrBusy {
+		t.Fatal("another exclusive operation overlapped repair work")
+	}
+	finish()
+	if _, err := c.Start("cleanup"); err != ErrBusy {
+		t.Fatal("exclusive work ended before repair lease released")
+	}
+	release()
+	cleanup, err := c.Start("cleanup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanup()
+}

@@ -364,7 +364,7 @@ func subscriptionLess(a, b model.Result, metric string, inherit bool, policy str
 
 // Generate always performs fresh checks when enabled for automatic publication.
 func (m *Manager) Generate(ctx context.Context, c config.Config, id string) (Subscription, error) {
-	return m.generate(ctx, c, id, false, false)
+	return m.generate(ctx, c, id, false, false, "")
 }
 
 // GenerateFromSaved allows manual retries to reuse WS results. An explicit
@@ -379,16 +379,40 @@ func (m *Manager) GenerateFromSavedWithConfirmation(ctx context.Context, c confi
 	if forceVerify {
 		c.Optimization.VerifyWSBeforePublish = true
 	}
-	return m.generate(ctx, c, id, !forceVerify, confirmDrop)
+	return m.generate(ctx, c, id, !forceVerify, confirmDrop, "")
+}
+
+// GenerateForHealthRepair regenerates from the existing saved candidate pool
+// while the coordinator holds its exclusive health-repair lease.
+func (m *Manager) GenerateForHealthRepair(ctx context.Context, c config.Config, id string) (Subscription, error) {
+	return m.GenerateForHealthRepairExcluding(ctx, c, id, nil)
+}
+
+// GenerateForHealthRepairExcluding regenerates only from the saved candidate
+// pool, omitting endpoints that failed the completed health check.
+func (m *Manager) GenerateForHealthRepairExcluding(ctx context.Context, c config.Config, id string, failedEndpoints []string) (Subscription, error) {
+	c.Optimization.VerifyWSBeforePublish = true
+	return m.generate(ctx, c, id, false, true, "health-repair", failedEndpoints)
 }
 
 // Switch the publication pointer only after all four formats are saved.
-func (m *Manager) generate(ctx context.Context, c config.Config, id string, reuseWS, confirmDrop bool) (out Subscription, err error) {
-	release, err := m.Maintenance.Work()
+func (m *Manager) generate(ctx context.Context, c config.Config, id string, reuseWS, confirmDrop bool, repairLease string, failedEndpoints ...[]string) (out Subscription, err error) {
+	var release func()
+	if repairLease != "" {
+		release, err = m.Maintenance.WorkRepair(repairLease)
+	} else {
+		release, err = m.Maintenance.Work()
+	}
 	if err != nil {
 		return Subscription{}, err
 	}
 	defer release()
+	exclude := map[string]bool{}
+	if len(failedEndpoints) > 0 {
+		for _, key := range failedEndpoints[0] {
+			exclude[key] = true
+		}
+	}
 	report := &model.PublicationDiagnostics{}
 	defer func() { out.GenerationReport = report }()
 	ctx, cancel := context.WithCancel(ctx)
@@ -410,7 +434,7 @@ func (m *Manager) generate(ctx context.Context, c config.Config, id string, reus
 	}()
 	m.active.Store(true)
 	defer m.active.Store(false)
-	if m.Blocked != nil && m.Blocked() {
+	if repairLease == "" && m.Blocked != nil && m.Blocked() {
 		return Subscription{}, errors.New("software update or configuration restore is running")
 	}
 	m.mu.Lock()
@@ -473,6 +497,9 @@ func (m *Manager) generate(ctx context.Context, c config.Config, id string, reus
 			metric = snapshot.SortMetric
 		}
 		for _, r := range snapshot.Results {
+			if exclude[r.Key()] {
+				continue
+			}
 			report.Candidates++
 			if r.Download != nil && (r.Download.State == "passed" || r.Download.State == "failed") {
 				report.DownloadMeasured++

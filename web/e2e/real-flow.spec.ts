@@ -282,6 +282,7 @@ test('real backend: setup, optimizations, subscriptions, schedules and backup re
     await expect(page.locator('.page-heading h1')).toHaveText('设置')
     await page.getByRole('button',{name:'检查中转端点'}).click()
     await expect(page.getByText('Trace 检查全部通过',{exact:true})).toBeVisible()
+    await expect(page.getByText(/Trace 可用率 100%/)).toBeVisible()
     const health=(await(await page.request.get(fixture.url+'/api/health')).json()).items.relay
     expect(health).toMatchObject({runId:'',capability:'published_node_trace_probe',state:'succeeded',total:2,passed:2,failed:0,unfinished:0,proxyTrafficMeasured:false})
     expect(health.diagnostics.attempts).toBe(2)

@@ -45,7 +45,10 @@ type NetworkProfile struct {
 	Fingerprint string `json:"fingerprint"`
 }
 type Optimization struct {
-	ActiveProfile           string          `json:"activeProfile"`
+	ActiveProfile string `json:"activeProfile"`
+	// NetworkID is a manually selected profile for isolating candidate history.
+	// It does not detect or verify the device's current network.
+	NetworkID               string          `json:"networkId,omitempty"`
 	Workers                 int             `json:"workers"`
 	Samples                 int             `json:"samples"`
 	ConnectTimeoutMs        int             `json:"connectTimeoutMs"`
@@ -205,6 +208,18 @@ func (c Config) Validate() error {
 	}
 	if _, ok := c.Profiles[o.ActiveProfile]; !ok {
 		return errors.New("active profile does not exist")
+	}
+	if o.NetworkID != "" {
+		found := false
+		for _, n := range c.Networks {
+			if n.ID == o.NetworkID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return errors.New("optimization network profile does not exist")
+		}
 	}
 	for _, name := range []string{"official", "relay"} {
 		if _, ok := c.Profiles[name]; !ok {

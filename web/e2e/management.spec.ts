@@ -261,6 +261,37 @@ test('publication history can pin and restore an old revision without rotating i
   expect(item.currentRevision).toBe('rev-old')
 })
 
+test('manual network profile isolates optimizer history and advises rerunning after a switch',async({page})=>{
+  const networkConfig={...structuredClone(config),networks:[
+    {id:'home',name:'Home',fingerprint:'a'.repeat(64)},
+    {id:'work',name:'Work',fingerprint:'b'.repeat(64)},
+  ],optimization:{...config.optimization,networkId:''}}
+  let saved:any
+  await page.route('**/api/config',route=>{
+    if(route.request().method()==='PATCH'){
+      saved=route.request().postDataJSON()
+      return route.fulfill({json:{config:{...saved,revision:networkConfig.revision+1},restartRequired:false}})
+    }
+    return route.fulfill({json:structuredClone(networkConfig)})
+  })
+  await page.goto('/optimize')
+  await page.getByLabel('Token',{exact:true}).fill('fixture8')
+  await page.getByLabel('确认 Token').fill('fixture8')
+  await page.getByRole('button',{name:'保存并进入'}).click()
+  await page.locator('summary').filter({hasText:'延迟测试'}).click()
+  const network=page.getByLabel('手动网络档案')
+  await expect(network).toHaveValue('')
+  await expect(page.getByText(/更换档案后请重新运行优选/)).toBeVisible()
+  await network.selectOption('home')
+  await page.getByRole('button',{name:'保存配置',exact:true}).click()
+  await expect(page.getByRole('status')).toHaveText('优选配置已保存')
+  expect(saved.optimization.networkId).toBe('home')
+  await network.selectOption('work')
+  await page.getByRole('button',{name:'保存配置',exact:true}).click()
+  expect(saved.optimization.networkId).toBe('work')
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth)).toBe(false)
+})
+
 for (const width of [320, 390, 768, 900, 1024, 1440]) {
   test(`setup and dashboard remain inside viewport at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: width===900?420:900 })

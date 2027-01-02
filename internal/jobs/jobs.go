@@ -63,10 +63,11 @@ type Manager struct {
 	Families    func() (bool, bool)
 	Blocked     func() bool
 	Maintenance *maintenance.Coordinator
+	history     *optimizer.HistoryPool
 }
 
 func Open(s *store.Store) (*Manager, error) {
-	m := &Manager{store: s, Fetcher: source.Fetcher{Store: s}}
+	m := &Manager{store: s, Fetcher: source.Fetcher{Store: s}, history: optimizer.NewHistoryPool(2048, 30*24*time.Hour)}
 	m.Families = probe.NetworkFamilies
 	if err := s.ReadJSON("state/jobs.json", &m.jobs); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -175,7 +176,14 @@ func (m *Manager) Start(c config.Config, profile string, publish ...bool) (Job, 
 	return m.StartKey(c, profile, p, "")
 }
 func (m *Manager) StartKey(c config.Config, profile string, publish bool, key string) (Job, error) {
-	return m.start(c, profile, publish, key, "", nil, "", "")
+	return m.start(c, profile, publish, key, "", nil, "", "", "")
+}
+
+// StartHealthReoptimization starts an explicitly requested replacement probe
+// job under the health repair lease. The returned job remains observable in
+// the standard jobs list.
+func (m *Manager) StartHealthReoptimization(c config.Config, profile string) (Job, error) {
+	return m.start(c, profile, false, "", "", nil, "", "", "health-repair")
 }
 
 // StartRetest uses only endpoints from an immutable saved snapshot.
@@ -196,11 +204,17 @@ func (m *Manager) StartRetestMode(c config.Config, profile, runID string, endpoi
 	if mode == "only" && publish {
 		return Job{}, errors.New("only retest cannot publish subscriptions")
 	}
-	return m.start(c, profile, publish, "", runID, endpoints, "", mode)
+	return m.start(c, profile, publish, "", runID, endpoints, "", mode, "")
 }
 
-func (m *Manager) start(c config.Config, profile string, publish bool, key, origin string, endpoints []string, resumeID, retestMode string) (Job, error) {
-	release, err := m.Maintenance.Work()
+func (m *Manager) start(c config.Config, profile string, publish bool, key, origin string, endpoints []string, resumeID, retestMode, repairLease string) (Job, error) {
+	var release func()
+	var err error
+	if repairLease != "" {
+		release, err = m.Maintenance.WorkRepair(repairLease)
+	} else {
+		release, err = m.Maintenance.Work()
+	}
 	if err != nil {
 		return Job{}, err
 	}
@@ -212,7 +226,7 @@ func (m *Manager) start(c config.Config, profile string, publish bool, key, orig
 	}()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.Blocked != nil && m.Blocked() {
+	if repairLease == "" && m.Blocked != nil && m.Blocked() {
 		return Job{}, errors.New("software update or configuration restore is running")
 	}
 	if key != "" {
@@ -380,6 +394,9 @@ func (m *Manager) run(ctx context.Context, c config.Config, j Job, candidates []
 	}
 	seed := time.Now().UnixNano()
 	var warnings []string
+	if candidateHistoryEnabled(options.NetworkID) {
+		warnings = append(warnings, "网络配置为手动选择；更换网络配置后请重新运行优化")
+	}
 	m.edit(j.ID, func(job *Job) { job.Counts = &model.StageCounts{} })
 	ipv4, ipv6 := true, true
 	if m.Families != nil {
@@ -468,6 +485,10 @@ func (m *Manager) run(ctx context.Context, c config.Config, j Job, candidates []
 			candidates = append(candidates, parsed.Candidates...)
 		}
 		candidates = source.LimitFamilies(candidates, options.CandidateLimitPerFamily, seed)
+		if candidateHistoryEnabled(options.NetworkID) && m.history != nil {
+			namespace := candidateHistoryNamespace(options.NetworkID, j.ProfileID)
+			candidates = m.history.Mix(namespace, candidates, 0.20, time.Now().UTC())
+		}
 	}
 	m.edit(j.ID, func(job *Job) { job.Counts.Candidates = len(candidates) })
 	if len(candidates) == 0 {
@@ -498,6 +519,9 @@ func (m *Manager) run(ctx context.Context, c config.Config, j Job, candidates []
 		m.finish(j.ID, err, 0)
 		return
 	}
+	if j.OriginRunID == "" && candidateHistoryEnabled(options.NetworkID) && m.history != nil {
+		m.history.Add(candidateHistoryNamespace(options.NetworkID, j.ProfileID), candidates, time.Now().UTC())
+	}
 	measuredAt := time.Now().UTC()
 	for i := range results {
 		if results[i].MeasuredAt.IsZero() {
@@ -510,6 +534,14 @@ func (m *Manager) run(ctx context.Context, c config.Config, j Job, candidates []
 	snapshot := model.Snapshot{RunID: j.ID, ProfileID: j.ProfileID, ConfigRevision: c.Revision, StartedAt: j.StartedAt, Seed: seed, Total: len(candidates), Results: results, Warnings: warnings, SourceReports: sourceReports, OriginRunID: j.OriginRunID, Counts: finishedProbe.Counts, Diagnostics: finishedProbe.Progress.Diagnostics, Parameters: &model.RunParameters{Optimization: options, Profile: p}}
 	m.complete(ctx, c, j, snapshot, time.Now().UTC())
 }
+
+// candidateHistoryNamespace keeps manually selected network profiles and
+// optimizer profiles isolated without recording network secrets or fingerprints.
+func candidateHistoryNamespace(networkID, profileID string) string {
+	return "network:" + networkID + ":profile:" + profileID
+}
+
+func candidateHistoryEnabled(networkID string) bool { return networkID != "" }
 
 func (m *Manager) complete(ctx context.Context, c config.Config, j Job, snapshot model.Snapshot, probedAt time.Time) {
 	options, p := c.Optimization, c.Profiles[j.ProfileID]

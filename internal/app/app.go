@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -196,6 +197,41 @@ func open(dir, version string, runScheduler bool, shellPort int, shellBind strin
 			return nil, errors.New("no current published subscription endpoints for this profile")
 		}
 		return candidates, nil
+	}
+	a.Health.Fallback = func(ctx context.Context, profile string, summary health.Summary) error {
+		if len(summary.FailedEndpoints) == 0 {
+			return errors.New("no failed endpoint list is available for safe subscription fallback")
+		}
+		attempted := 0
+		var failures []string
+		c := a.Config()
+		for _, item := range a.Subscriptions.List() {
+			includesProfile := false
+			for _, id := range item.ProfileIDs {
+				if id == profile {
+					includesProfile = true
+					break
+				}
+			}
+			if !includesProfile || item.CurrentRevision == "" {
+				continue
+			}
+			attempted++
+			if _, err := a.Subscriptions.GenerateForHealthRepairExcluding(ctx, c, item.ID, summary.FailedEndpoints); err != nil {
+				failures = append(failures, item.ID+": "+err.Error())
+			}
+		}
+		if attempted == 0 {
+			return errors.New("no published subscriptions reference this profile")
+		}
+		if len(failures) > 0 {
+			return errors.New(strings.Join(failures, "; "))
+		}
+		return nil
+	}
+	a.Health.Reoptimize = func(_ context.Context, profile string, _ health.Summary) error {
+		_, err := a.Jobs.StartHealthReoptimization(a.Config(), profile)
+		return err
 	}
 	a.Risk, err = risk.Open(s, a.Jobs, &a.Coordinator)
 	if err != nil {

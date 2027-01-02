@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"sort"
 	"sync"
 	"time"
 
@@ -38,8 +39,11 @@ type Summary struct {
 	OverallOffline       bool                    `json:"overallOffline"`
 	ConsecutiveFailures  int                     `json:"consecutiveFailures"`
 	Alert                string                  `json:"alert,omitempty"`
+	FailedEndpoints      []string                `json:"failedEndpoints,omitempty"`
 	Diagnostics          *model.ProbeDiagnostics `json:"diagnostics,omitempty"`
 	Error                string                  `json:"error,omitempty"`
+	FallbackStatus       string                  `json:"fallbackStatus,omitempty"`
+	ReoptimizeStatus     string                  `json:"reoptimizeStatus,omitempty"`
 }
 
 type Manager struct {
@@ -57,6 +61,10 @@ type Manager struct {
 	// PublishedCandidates, when set by the application, supplies the nodes from
 	// current subscription publications rather than the optimizer ranking.
 	PublishedCandidates func(profile string) ([]model.Candidate, error)
+	// Fallback and Reoptimize are injectable integration points. They are called
+	// only after a completed degraded check; nil means unsupported, never success.
+	Fallback   func(context.Context, string, Summary) error
+	Reoptimize func(context.Context, string, Summary) error
 }
 
 func Open(s *store.Store, j *jobs.Manager, coordinator *maintenance.Coordinator) (*Manager, error) {
@@ -212,13 +220,29 @@ func (m *Manager) Start(c config.Config, profile string) (Summary, error) {
 		defer release()
 		defer cancel()
 		var progress optimizer.Progress
-		_, probeErr := optimizer.Run(ctx, candidates, options, probe, func(p optimizer.Progress) { progress = p })
+		failed := map[string]bool{}
+		var failedMu sync.Mutex
+		check := func(ctx context.Context, candidate model.Candidate, options config.Optimization) (model.Result, error) {
+			result, err := probe(ctx, candidate, options)
+			if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+				failedMu.Lock()
+				failed[candidate.Key()] = true
+				failedMu.Unlock()
+			}
+			return result, err
+		}
+		_, probeErr := optimizer.Run(ctx, candidates, options, check, func(p optimizer.Progress) { progress = p })
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		state.Passed, state.Failed, state.Cancelled = progress.Passed, progress.Failed, progress.Cancelled
 		state.Unfinished = state.Total - progress.Done
 		state.Diagnostics = progress.Diagnostics
 		state.TraceVerified = progress.Passed > 0
+		state.FailedEndpoints = make([]string, 0, len(failed))
+		for endpoint := range failed {
+			state.FailedEndpoints = append(state.FailedEndpoints, endpoint)
+		}
+		sort.Strings(state.FailedEndpoints)
 		now := time.Now().UTC()
 		state.FinishedAt = &now
 		applyOutcome(&state, now, settings.MinimumAvailablePercent, settings.ConsecutiveFailures)
@@ -234,8 +258,34 @@ func (m *Manager) Start(c config.Config, profile string) (Summary, error) {
 			state.State = "timed_out"
 			state.Error = "health check time budget exhausted"
 		}
-		// Keep an all-offline result protective: no automatic fallback or
-		// reoptimization is performed from a zero-availability observation.
+		// Repair integrations are deliberately opt-in and run only for a fully
+		// completed degraded observation. The health work lease is atomically
+		// exchanged for an exclusive repair lease before invoking callbacks.
+		if probeErr == nil && state.State == "degraded" && !state.OverallOffline && (c.Health.FallbackEnabled || c.Health.ReoptimizeEnabled) {
+			// End the shared health-work lease, then atomically request an
+			// exclusive repair lease. If anything else entered the gap, Start
+			// fails and no repair callback is run.
+			release()
+			repairRelease, leaseErr := m.Maintenance.Start("health-repair")
+			if leaseErr != nil {
+				if c.Health.FallbackEnabled {
+					state.FallbackStatus = "skipped: maintenance busy"
+				}
+				if c.Health.ReoptimizeEnabled {
+					state.ReoptimizeStatus = "skipped: maintenance busy"
+				}
+			} else {
+				state.FallbackStatus, state.ReoptimizeStatus = runRepairs(ctx, c.Health, probeErr, m.Fallback, m.Reoptimize, profile, &state)
+				repairRelease()
+			}
+		} else if state.OverallOffline {
+			if c.Health.FallbackEnabled {
+				state.FallbackStatus = "skipped: all endpoints offline; possible network outage"
+			}
+			if c.Health.ReoptimizeEnabled {
+				state.ReoptimizeStatus = "skipped: all endpoints offline; possible network outage"
+			}
+		}
 		m.states[profile] = state
 		if err := m.persist(); err != nil {
 			state.State = "failed"
@@ -246,6 +296,42 @@ func (m *Manager) Start(c config.Config, profile string) (Summary, error) {
 		m.cancel = nil
 	}()
 	return state, nil
+}
+
+func runRepairs(ctx context.Context, options config.HealthOptions, probeErr error, fallback, reoptimize func(context.Context, string, Summary) error, profile string, state *Summary) (string, string) {
+	if probeErr != nil || state.State != "degraded" || ctx.Err() != nil {
+		return "", ""
+	}
+	if state.OverallOffline {
+		return "skipped: all endpoints offline; possible network outage", "skipped: all endpoints offline; possible network outage"
+	}
+	fallbackStatus, reoptimizeStatus := "", ""
+	if options.FallbackEnabled {
+		fallbackStatus = invokeRepair(ctx, fallback, profile, state)
+	}
+	if ctx.Err() != nil {
+		return fallbackStatus, ""
+	}
+	if options.ReoptimizeEnabled {
+		reoptimizeStatus = invokeRepair(ctx, reoptimize, profile, state)
+	}
+	return fallbackStatus, reoptimizeStatus
+}
+
+func invokeRepair(ctx context.Context, repair func(context.Context, string, Summary) error, profile string, state *Summary) string {
+	if repair == nil {
+		return "unsupported: no repair integration configured"
+	}
+	if err := repair(ctx, profile, *state); err != nil {
+		message := "repair callback failed"
+		if state.Error != "" {
+			state.Error += "; "
+		}
+		state.Error += message + ": " + err.Error()
+		return "failed"
+	}
+	// Callback completion is not evidence that availability recovered.
+	return "callback_completed_recovery_unverified"
 }
 
 func (m *Manager) Cancel() {

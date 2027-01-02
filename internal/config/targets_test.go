@@ -6,6 +6,7 @@ func TestConfigTargetValidationAndNormalization(t *testing.T) {
 	c := Default()
 	c.Targets = []ConnectionTarget{{ID: "primary", Name: "Primary", Edgetunnel: Edgetunnel{Host: "edge.example.com", UUID: "00000000-0000-4000-8000-000000000001", WSPath: "/ws"}}}
 	c.Networks = []NetworkProfile{{ID: "home", Name: "Home wifi", Fingerprint: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}}
+	c.Optimization.NetworkID = "home"
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -20,9 +21,10 @@ func TestConfigTargetValidationAndNormalization(t *testing.T) {
 			x.ID, x.UUID = "secondary", "00000000-0000-4000-8000-000000000002"
 			c.Targets = append(c.Targets, x)
 		},
-		"invalid uuid":          func(c *Config) { c.Targets[0].UUID = "secret" },
-		"invalid ws path":       func(c *Config) { c.Targets[0].WSPath = "ws" },
-		"duplicate fingerprint": func(c *Config) { x := c.Networks[0]; x.ID = "work"; c.Networks = append(c.Networks, x) },
+		"invalid uuid":                 func(c *Config) { c.Targets[0].UUID = "secret" },
+		"invalid ws path":              func(c *Config) { c.Targets[0].WSPath = "ws" },
+		"duplicate fingerprint":        func(c *Config) { x := c.Networks[0]; x.ID = "work"; c.Networks = append(c.Networks, x) },
+		"unknown optimization network": func(c *Config) { c.Optimization.NetworkID = "missing" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			bad := c.Clone()
