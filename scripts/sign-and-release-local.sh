@@ -31,7 +31,7 @@ aapt=${AAPT2_QEMU:-$tools/aapt2}
 
 npm --prefix web run build
 [[ ! -e "$artifact_dir/edgepick-android-arm64-unsigned.apk" ]] || { echo 'Refusing to overwrite an existing unsigned Android APK.' >&2; exit 1; }
-ANDROID_CGO_ENABLED=${ANDROID_CGO_ENABLED:-0} bash shells/android/build.sh
+ANDROID_CGO_ENABLED=${ANDROID_CGO_ENABLED:-1} bash shells/android/build.sh
 unsigned="$artifact_dir/edgepick-android-arm64-unsigned.apk"
 [[ -s $unsigned ]] || { echo 'Android unsigned APK was not produced.' >&2; exit 1; }
 mkdir -p build

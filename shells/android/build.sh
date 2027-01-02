@@ -30,18 +30,25 @@ PY
 
 # Android system DNS is provided by bionic (cgo), not /etc/resolv.conf.
 android_cgo=${ANDROID_CGO_ENABLED:-1}
-if [[ "$android_cgo" == 1 && -z ${ANDROID_CC:-} && $(uname -m) == aarch64 ]]; then
+android_cc=${ANDROID_CC:-}
+if [[ "$android_cgo" == 1 && -z $android_cc && $(uname -m) == aarch64 ]]; then
     # The Linux NDK ships x86-64 compiler executables; reuse its sysroot and
     # compiler runtime with the native clang/binutils on ARM64 build hosts.
     resource=("$tc"/lib/clang/*)
-    ANDROID_CC="clang --target=aarch64-linux-android26 --sysroot=$tc/sysroot -resource-dir=${resource[0]} -fuse-ld=bfd --rtlib=compiler-rt -Wno-unused-command-line-argument"
+    android_cc="clang --target=aarch64-linux-android26 --sysroot=$tc/sysroot -resource-dir=${resource[0]} -fuse-ld=bfd --rtlib=compiler-rt -Wno-unused-command-line-argument"
 fi
 if [[ "$android_cgo" == 1 ]]; then
-    export CC=${ANDROID_CC:-$tc/bin/aarch64-linux-android26-clang}
+    android_cc=${android_cc:-$tc/bin/aarch64-linux-android26-clang}
+    # Apply CC only to the Android build. Exporting it would also leak into the
+    # host `go run ./scripts/package` license collector below.
+    CC="$android_cc" GOOS=android GOARCH=arm64 CGO_ENABLED=1 go build -trimpath -buildmode=pie \
+        -ldflags "-s -w -extldflags=-Wl,-z,max-page-size=16384 -X main.version=$version -X main.target=android-arm64 -X main.commit=${GITHUB_SHA:-unknown} -X main.buildTime=$(date -u +%FT%TZ)" \
+        -o "$out/libedgepick.so" ./cmd/edgepick
+else
+    GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -buildmode=pie \
+        -ldflags "-s -w -extldflags=-Wl,-z,max-page-size=16384 -X main.version=$version -X main.target=android-arm64 -X main.commit=${GITHUB_SHA:-unknown} -X main.buildTime=$(date -u +%FT%TZ)" \
+        -o "$out/libedgepick.so" ./cmd/edgepick
 fi
-GOOS=android GOARCH=arm64 CGO_ENABLED="$android_cgo" go build -trimpath -buildmode=pie \
-    -ldflags "-s -w -extldflags=-Wl,-z,max-page-size=16384 -X main.version=$version -X main.target=android-arm64 -X main.commit=${GITHUB_SHA:-unknown} -X main.buildTime=$(date -u +%FT%TZ)" \
-    -o "$out/libedgepick.so" ./cmd/edgepick
 
 aapt=${AAPT2_QEMU:-$tools/aapt2}
 "$aapt" compile --dir "$src/res" -o "$out/resources.zip"
