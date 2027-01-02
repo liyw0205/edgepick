@@ -29,7 +29,7 @@ import (
 	"golang.org/x/term"
 )
 
-var version = "v0.1.1-dev"
+var version = "v0.1.2-dev"
 var commit = "unknown"
 var buildTime = "unknown"
 var target = ""
