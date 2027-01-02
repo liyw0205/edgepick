@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Build and collect the v0.1.0 release set locally; never overwrite artifacts.
+# Build and collect the current stable release set locally; never overwrite artifacts.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 version=$(<VERSION)
-[[ $version == v0.1.0 ]] || { echo "Expected VERSION=v0.1.0, got $version" >&2; exit 1; }
+[[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected a stable VERSION, got $version" >&2; exit 1; }
 [[ -z $(git status --porcelain --untracked-files=normal) ]] || { echo 'Build from a clean, committed source snapshot.' >&2; exit 1; }
 commit=$(git rev-parse HEAD)
 [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo 'Could not resolve a full Git commit.' >&2; exit 1; }
@@ -12,7 +12,7 @@ if [[ -n ${GITHUB_SHA:-} && $GITHUB_SHA != "$commit" ]]; then
     echo 'GITHUB_SHA does not match checked-out commit.' >&2; exit 1
 fi
 export GITHUB_SHA=$commit
-: "${SIGNED_APK:?Set SIGNED_APK to the locally signed v0.1.0 Android APK}"
+: "${SIGNED_APK:?Set SIGNED_APK to the locally signed Android APK for VERSION}"
 [[ -f $SIGNED_APK ]] || { echo 'SIGNED_APK is not a regular file.' >&2; exit 1; }
 
 dest=${1:-"release-$version-$commit"}

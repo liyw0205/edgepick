@@ -42,6 +42,7 @@ for (const width of [320, 390, 1440]) {
     await page.evaluate(job=>(window as any).fixtureEvents.dispatchEvent(new MessageEvent('snapshot',{data:JSON.stringify({jobs:[job]})})),job)
     await expect(page.locator('.toast.alert')).toContainText('部分完成，IP 已保存')
     const nav=async(name:string)=>{if(width<1024)await page.getByTitle('打开导航').click();await page.getByRole('navigation').getByRole('button',{name,exact:true}).click()}
+    const expectScheduleState=async(label:string)=>{await expect.poll(async()=>{await page.clock.runFor(5200);return page.locator('.schedule-row').textContent()},{timeout:20000}).toContain(label)}
     await nav('日志')
     await page.getByLabel('程序更新').uncheck()
     await page.getByLabel('优选任务').uncheck()
@@ -67,12 +68,10 @@ for (const width of [320, 390, 1440]) {
     expect(await page.locator('.toast.alert').count()).toBe(0)
     for(const [state,label] of [['cancelled','已取消'],['interrupted','已中断'],['expired','记录已过期']]){
       schedule.lastExecution={id:job.id,state}
-      await page.clock.runFor(5200)
-      await expect(page.locator('.schedule-row')).toContainText(label!)
+      await expectScheduleState(label!)
     }
     schedule.lastExecution=null;schedule.lastJob='';schedule.lastTrigger='skipped';schedule.lastError='another optimization is running'
-    await page.clock.runFor(5200)
-    await expect(page.locator('.schedule-row')).toContainText('忙碌跳过')
+    await expectScheduleState('忙碌跳过')
     expect(await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth)).toBe(false)
     await page.reload()
     await expect(page.locator('.schedule-row')).toContainText('忙碌跳过')

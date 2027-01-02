@@ -197,8 +197,8 @@ watch(()=>[selected.value,current.value?.currentRevision],async(_,__,onCleanup)=
 .client-heading{display:flex;align-items:center;gap:8px;min-width:0}
 .client-heading h3{min-width:0;overflow-wrap:anywhere}
 .client-source{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;flex-shrink:0}
-.client-import{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;max-width:100%;padding:8px 12px;border:1px solid #d9e1df;border-radius:8px;background:#f4f6f3;color:inherit;box-shadow:var(--raised);font-size:14px;font-weight:500;text-decoration:none;overflow-wrap:anywhere}
-.client-import:hover{color:var(--accent)}
+.client-import{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;max-width:100%;padding:9px 14px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);color:inherit;box-shadow:0 1px 1px #193d460a;font-size:13px;font-weight:650;text-decoration:none;overflow-wrap:anywhere}
+.client-import:hover{color:var(--route-dark);border-color:var(--line-strong);background:#fbfcfa}
 .client-import:active{box-shadow:var(--inset)}
 .client-import svg{flex-shrink:0}
 .publication-version{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:10px 0;border-bottom:1px solid var(--line)}

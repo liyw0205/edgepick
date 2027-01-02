@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Build, sign, verify, and package the complete v0.1.0 set locally.
+# Build, sign, verify, and package the complete current stable release set locally.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 version=$(<VERSION)
-[[ $version == v0.1.0 ]] || { echo "Expected VERSION=v0.1.0, got $version" >&2; exit 1; }
+[[ $version =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || { echo "Expected a stable VERSION, got $version" >&2; exit 1; }
+expected_version_code=$(( 10#${BASH_REMATCH[1]} * 10000000 + 10#${BASH_REMATCH[2]} * 100000 + 10#${BASH_REMATCH[3]} * 1000 + 999 ))
 [[ -z $(git status --porcelain --untracked-files=normal) ]] || { echo 'Build from a clean, committed source snapshot.' >&2; exit 1; }
 commit=$(git rev-parse HEAD)
 [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo 'Could not resolve the full source commit.' >&2; exit 1; }
 export GITHUB_SHA=$commit
-dest=${1:-/sdcard/Download/DSH-Go/edgepick-v0.1.0}
+dest=${1:-"/sdcard/Download/DSH-Go/edgepick-$version"}
 artifact_dir=${DIST_DIR:-"$PWD/build/release-dist"}
 export DIST_DIR="$artifact_dir" EDGEPICK_DIST="$artifact_dir"
 mkdir -p "$artifact_dir"
@@ -49,7 +50,7 @@ fi
 
 badging=$("$aapt" dump badging "$signed")
 [[ $badging == *"versionName='$version'"* ]] || { echo 'Signed APK versionName does not match VERSION.' >&2; exit 1; }
-[[ $badging == *"versionCode='100999'"* ]] || { echo 'Signed APK versionCode does not match v0.1.0.' >&2; exit 1; }
+[[ $badging == *"versionCode='$expected_version_code'"* ]] || { echo "Signed APK versionCode does not match $version." >&2; exit 1; }
 expected_cert=$(sha256sum -- "$EDGE_ANDROID_CERT_DER" | awk '{print tolower($1)}')
 actual_cert=$("$apksigner" verify --print-certs "$signed" | awk -F': ' '/Signer #1 certificate SHA-256 digest:/ {print tolower($2); exit}')
 [[ -n $actual_cert && $actual_cert == "$expected_cert" ]] || { echo 'APK signing certificate does not match the configured release certificate.' >&2; exit 1; }

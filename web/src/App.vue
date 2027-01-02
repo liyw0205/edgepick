@@ -17,6 +17,7 @@ import HealthChecks from './components/HealthChecks.vue'
 import Backups from './components/Backups.vue'
 import Storage from './components/Storage.vue'
 import Logs from './components/Logs.vue'
+import WorkflowRoute from './components/WorkflowRoute.vue'
 import { createReleaseCheck, type ReleaseInfo } from './releaseCheck'
 
 const state = ref<'loading'|'setup'|'login'|'ready'>('loading')
@@ -49,6 +50,7 @@ watch([state, () => status.value.instanceId, () => status.value.version, () => c
 const uuid = ref('')
 const clearUUID = ref(false)
 const jobs=ref<any[]>([])
+const latestJob=computed(()=>jobs.value.find(job=>job.state==='running')||jobs.value[0])
 const overview=ref<any>({})
 let events:EventSource|undefined
 const jobRevision=computed(()=>JSON.stringify(jobs.value.map(j=>[j.id,j.state])))
@@ -132,20 +134,24 @@ onMounted(()=>{restorePage();window.addEventListener('popstate',restorePage);ini
   <div v-else class="shell">
     <div v-if="mobileNav" class="nav-scrim" @click="mobileNav=false"></div>
     <aside :class="['sidebar',{open:mobileNav}]">
-      <div class="brand"><span class="brand-mark"><Activity :size="24"/></span><strong>EdgePick</strong><button class="icon-button mobile-only" title="关闭导航" @click="mobileNav=false"><X :size="20"/></button></div>
-      <nav aria-label="主导航"><button v-for="item in visibleNav" :key="item.id" :class="{selected:page===item.id}" :aria-current="page===item.id?'page':undefined" @click="page=item.id;mobileNav=false;dismissToast()"><component :is="item.icon" :size="19"/>{{item.name}}</button></nav>
-      <div class="sidebar-bottom"><span class="status-dot"></span>服务运行中<small>{{status.version}}</small><button class="quiet" @click="logout" :disabled="busy"><LogOut :size="17"/>退出登录</button></div>
+      <div class="brand"><span class="brand-mark"><Activity :size="20" stroke-width="2.4"/></span><strong>EdgePick</strong><button class="icon-button mobile-only" title="关闭导航" @click="mobileNav=false"><X :size="20"/></button></div>
+      <div class="sidebar-caption">IP NETWORK WORKSPACE</div>
+      <nav aria-label="主导航"><button v-for="item in visibleNav" :key="item.id" :class="{selected:page===item.id}" :aria-current="page===item.id?'page':undefined" @click="page=item.id;mobileNav=false;dismissToast()"><component :is="item.icon" :size="18" stroke-width="1.8"/><span>{{item.name}}</span><span v-if="item.id==='optimize'&&latestJob?.state==='running'" class="nav-live" aria-label="任务运行中"></span></button></nav>
+      <div class="sidebar-bottom"><div class="server-state"><span class="status-dot"></span><span>服务运行中</span></div><small class="sidebar-version">{{status.version}} · :{{status.port}}</small><button class="quiet" @click="logout" :disabled="busy"><LogOut :size="16"/>退出登录</button></div>
     </aside>
     <div class="workspace">
-      <header class="topbar"><div class="row"><button class="icon-button mobile-only" title="打开导航" @click="mobileNav=true"><Menu :size="22"/></button><span>管理控制台</span></div><div class="row"><span class="port">:{{status.port}}</span><button class="icon-button" title="刷新" :disabled="busy" @click="action(refresh)"><RefreshCw :size="18"/></button></div></header>
+      <header class="topbar"><div class="topbar-title"><button class="icon-button mobile-only" title="打开导航" @click="mobileNav=true"><Menu :size="20"/></button><span>管理控制台</span></div><div class="topbar-tools"><span class="connection-badge"><span class="status-dot"></span><span>本机服务</span><code>:{{status.port}}</code></span><button class="icon-button topbar-refresh" title="刷新" :disabled="busy" @click="action(refresh)"><RefreshCw :size="17"/></button></div></header>
       <main id="main" tabindex="-1" class="content">
-        <aside v-if="!status.shellMode && latestRelease?.available" class="release-reminder" aria-label="版本更新提醒"><span>发现 EdgePick {{latestRelease.latest}}<small class="muted">最近检测：{{new Date(latestRelease.checkedAt).toLocaleString()}}</small></span><button @click="page='update'"><RefreshCw :size="17"/>查看更新</button></aside>
-        <div class="page-heading"><div><p class="eyebrow">EDGEPICK</p><h1>{{title}}</h1></div></div>
+        <aside v-if="!status.shellMode && latestRelease?.available" class="release-reminder" aria-label="版本更新提醒"><div class="release-reminder-copy"><span class="release-dot"></span><span>发现新版本 <strong>{{latestRelease.latest}}</strong><small>最近检测 {{new Date(latestRelease.checkedAt).toLocaleString()}}</small></span></div><button class="button button-subtle" @click="page='update'"><RefreshCw :size="16"/>查看更新</button></aside>
+        <div v-if="page!=='overview'" class="page-heading"><h1>{{title}}</h1><span v-if="page==='optimize'&&latestJob?.state==='running'" class="live-task-tag"><span class="status-dot"></span>任务正在运行</span></div>
         <template v-if="page==='overview'">
-          <div class="summary"><div><span>当前模式</span><strong>{{status.activeProfile==='official'?'官方优选':'中转优选'}}</strong></div><div><span>监听端口</span><strong>{{status.port}}</strong></div><div><span>运行版本</span><strong>{{status.version}}</strong></div></div>
-          <section class="section"><div class="section-title"><h2>优选结果</h2><button class="primary" @click="page='optimize'"><Zap :size="17"/>优选 IP</button></div><dl class="details"><div><dt>最低 TCP 延迟</dt><dd>{{overview.bestTCPMeanMs===undefined?'尚无结果':overview.bestTCPMeanMs.toFixed(2)+' ms'}}</dd></div><div><dt>有效 IP 数</dt><dd>{{overview.resultCount||0}}</dd></div><div><dt>最近成功</dt><dd>{{overview.finishedAt?new Date(overview.finishedAt).toLocaleString():'尚无结果'}}</dd></div><div><dt>下次计划</dt><dd>{{overview.nextAt?new Date(overview.nextAt).toLocaleString():'暂无计划'}}</dd></div></dl></section>
-          <section class="section"><h2>运行配置</h2><dl class="details"><div><dt>HOST</dt><dd>{{config.edgetunnel.host||'未配置'}}</dd></div><div><dt>UUID</dt><dd>{{config.uuidConfigured?'已配置':'未配置'}}</dd></div><div><dt>数据目录</dt><dd class="mono">{{status.dataDir}}</dd></div><div><dt>启动时间</dt><dd>{{new Date(status.startedAt).toLocaleString()}}</dd></div></dl><button class="quiet" @click="page='settings'"><Settings :size="17"/>修改配置</button></section>
-          <section class="section"><div class="section-title"><h2>最近任务</h2><button @click="page='logs'"><FileText :size="17"/>查看日志</button></div><p v-if="jobs.length===0" class="empty">尚无优选任务</p><article v-for="job in jobs.slice(0,5)" :key="job.id" class="job-row"><strong>{{job.profileId==='official'?'官方优选':'中转优选'}} · {{jobState(job.state)}}</strong><small>{{new Date(job.startedAt).toLocaleString()}} · 通过 {{job.progress.passed}} / {{job.progress.total}}</small></article></section>
+          <header class="page-heading overview-hero"><div class="overview-hero-copy"><span class="overline">EDGE OPTIMIZATION</span><h1 class="overview-hero__title">概览</h1><p>把可用线路挑出来 · {{status.activeProfile==='official'?'官方结果':'中转结果'}} · {{config?.optimization?.networkId?`网络档案 ${config.networks?.find((item:any)=>item.id===config.optimization.networkId)?.name||config.optimization.networkId}`:'网络历史隔离未启用'}}</p></div><button class="button button-primary overview-start" @click="page='optimize'"><Zap :size="17"/>开始优选<ArrowRight :size="17"/></button></header>
+          <WorkflowRoute :job="latestJob"/>
+          <div class="overview-grid">
+            <section class="overview-result"><div class="section-heading"><div><span class="overline">LATEST RESULT</span><h2>当前结果</h2></div><button class="button button-subtle" @click="page='results'">查看端点<ArrowRight :size="15"/></button></div><div class="result-lead"><div><strong>{{overview.bestTCPMeanMs===undefined?'—':overview.bestTCPMeanMs.toFixed(1)}}</strong><span>ms · 最低 TCP 延迟</span></div><div><strong>{{overview.resultCount||0}}</strong><span>个可用端点</span></div></div><dl class="details compact-details"><div><dt>最近完成</dt><dd>{{overview.finishedAt?new Date(overview.finishedAt).toLocaleString():'尚无结果'}}</dd></div><div><dt>下次计划</dt><dd>{{overview.nextAt?new Date(overview.nextAt).toLocaleString():'暂无计划'}}</dd></div></dl></section>
+            <section class="overview-connection"><div class="section-heading"><div><span class="overline">CONNECTION</span><h2>运行配置</h2></div><button class="icon-button" title="修改配置" @click="page='settings'"><Settings :size="17"/></button></div><dl class="details compact-details"><div><dt>HOST</dt><dd>{{config.edgetunnel.host||'尚未配置'}}</dd></div><div><dt>UUID</dt><dd>{{config.uuidConfigured?'已配置':'尚未配置'}}</dd></div><div><dt>数据目录</dt><dd class="mono">{{status.dataDir}}</dd></div></dl></section>
+          </div>
+          <section class="overview-jobs"><div class="section-heading"><div><span class="overline">RUN HISTORY</span><h2>最近任务</h2></div><button class="button button-subtle" @click="page='logs'">操作记录<ArrowRight :size="15"/></button></div><p v-if="jobs.length===0" class="empty">尚无任务。开始一次优选后，阶段和结果会显示在这里。</p><article v-for="job in jobs.slice(0,5)" :key="job.id" class="job-row"><div><strong>{{job.profileId==='official'?'官方优选':'中转优选'}} · {{jobState(job.state)}}</strong><small>{{new Date(job.startedAt).toLocaleString()}}</small></div><div class="job-result-count">通过 {{job.progress.passed}} / {{job.progress.total}}</div><span class="job-state-dot" :class="`state-${job.state}`"></span></article></section>
         </template>
         <Optimize v-if="page==='optimize'&&config" :config="config" :jobs="jobs" @updated="config=$event"/>
         <Results v-if="page==='results'&&config" :profile="config.optimization.activeProfile" :job-revision="jobRevision"/>

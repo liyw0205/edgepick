@@ -8,6 +8,7 @@ import { fillDownloadDefaults } from '../downloadSettings'
 import PublicationResult from './PublicationResult.vue'
 import DownloadSettings from './DownloadSettings.vue'
 import EditorDialog from './EditorDialog.vue'
+import WorkflowRoute from './WorkflowRoute.vue'
 
 const props=defineProps<{config:any,jobs:any[]}>()
 const emit=defineEmits<{updated:[config:any]}>()
@@ -25,6 +26,7 @@ function applyRegions(){current.value[regionMode.value==='include'?'includeRegio
 function selectAllRegions(){regionDraft.value=[...filteredRegions.value]}
 function clearRegionDraft(){regionDraft.value=[]}
 const running=computed(()=>props.jobs.find(j=>j.state==='running'))
+const routeJob=computed(()=>running.value||props.jobs[0])
 const httpsPorts=[443,2053,2083,2087,2096,8443],httpPorts=[80,8080,8880,2052,2082,2086,2095]
 const custom=ref(''),customScheme=ref('https')
 const publish=ref(false)
@@ -45,7 +47,8 @@ function addPort(){const port=Number(custom.value);if(!Number.isInteger(port)||p
 </script>
 <template>
   <form @submit.prevent="execute(true)" @invalid.capture="revealInvalid" class="section optimize-form">
-    <div class="section-title"><h2>优选配置</h2><div class="segmented" aria-label="优选模式"><button type="button" :disabled="busy || !!running" v-for="[id,label] in [['official','官方优选'],['relay','中转优选']]" :key="id" :class="{selected:profile===id}" :aria-pressed="profile===id" @click="profile=id">{{label}}</button></div></div>
+    <div class="section-title"><div><span class="overline">OPTIMIZATION PROFILE</span><h2>优选配置</h2></div><div class="segmented" aria-label="优选模式"><button type="button" :disabled="busy || !!running" v-for="[id,label] in [['official','官方优选'],['relay','中转优选']]" :key="id" :class="{selected:profile===id}" :aria-pressed="profile===id" @click="profile=id">{{label}}</button></div></div>
+    <WorkflowRoute :job="routeJob"/>
     <fieldset :disabled="busy||!!running">
       <details class="config-fold">
         <summary><Globe :size="18"/><strong>连接目标</strong><small>{{targetSummary}}</small><ChevronDown class="chevron" :size="16"/></summary>

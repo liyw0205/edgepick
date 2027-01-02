@@ -16,7 +16,7 @@ import (
 func releaseFixture(t *testing.T) (string, string, string) {
 	t.Helper()
 	dir := t.TempDir()
-	version, commit := "v0.1.0", strings.Repeat("a", 40)
+	version, commit := "v0.1.1", strings.Repeat("a", 40)
 	manifest := struct {
 		Version   string            `json:"version"`
 		Commit    string            `json:"commit"`

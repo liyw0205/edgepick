@@ -35,7 +35,7 @@ func main() {
 }
 
 func check(dir, version, commit string) error {
-	if version != "v0.1.0" { return fmt.Errorf("unexpected version %q (want v0.1.0)", version) }
+	if !regexp.MustCompile(`^v\d+\.\d+\.\d+$`).MatchString(version) { return fmt.Errorf("unexpected version %q (want a stable vMAJOR.MINOR.PATCH release)", version) }
 	if !regexp.MustCompile(`^[0-9a-f]{40}$`).MatchString(commit) { return fmt.Errorf("invalid full commit %q", commit) }
 	var manifest struct {
 		Version string `json:"version"`
